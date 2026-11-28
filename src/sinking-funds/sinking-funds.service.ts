@@ -8,6 +8,7 @@ import dayjs, { Dayjs } from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId } from '../common/client-id';
 import { getRemainingDuration } from '../utils/date-duration';
 import { CreateSinkingFundDto } from './dto/create-sinking-fund.dto';
 import { UpdateSinkingFundDto } from './dto/update-sinking-fund.dto';
@@ -20,7 +21,29 @@ dayjs.extend(isSameOrAfter);
 export class SinkingFundService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Retrying with the same client `id` returns the existing fund (see client-id.ts). */
   async create(userId: string, dto: CreateSinkingFundDto) {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: async (id) => {
+          const fund = await this.prisma.sinkingFund.findFirst({
+            where: { id, book: { userId } },
+            include: {
+              deposits: true,
+              category: { select: { id: true, name: true } },
+            },
+          });
+          return fund ? this.serializeFund(fund) : null;
+        },
+        exists: async (id) =>
+          (await this.prisma.sinkingFund.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, dto),
+    );
+  }
+
+  private async insert(userId: string, dto: CreateSinkingFundDto) {
     const book = await this.prisma.book.findFirst({
       where: { id: dto.bookId, userId },
     });
@@ -43,6 +66,7 @@ export class SinkingFundService {
     const fund = await this.prisma.$transaction(async (tx) => {
       const created = await tx.sinkingFund.create({
         data: {
+          id: dto.id,
           bookId: dto.bookId,
           name: dto.name,
           targetAmount: new Prisma.Decimal(dto.targetAmount),
@@ -171,7 +195,35 @@ export class SinkingFundService {
     return this.serializeFund(fund);
   }
 
+  /** Retrying with the same client `id` returns the existing deposit (see client-id.ts). */
   async addDeposit(
+    userId: string,
+    fundId: string,
+    dto: CreateSinkingFundDepositDto,
+  ) {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: async (id) => {
+          const deposit = await this.prisma.sinkingFundDeposit.findFirst({
+            where: {
+              id,
+              sinkingFundId: fundId,
+              sinkingFund: { book: { userId } },
+            },
+          });
+          return deposit
+            ? { ...deposit, amount: deposit.amount.toFixed(2) }
+            : null;
+        },
+        exists: async (id) =>
+          (await this.prisma.sinkingFundDeposit.count({ where: { id } })) > 0,
+      },
+      () => this.insertDeposit(userId, fundId, dto),
+    );
+  }
+
+  private async insertDeposit(
     userId: string,
     fundId: string,
     dto: CreateSinkingFundDepositDto,
@@ -206,6 +258,7 @@ export class SinkingFundService {
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const deposit = await tx.sinkingFundDeposit.create({
         data: {
+          id: dto.id,
           sinkingFundId: fundId,
           amount,
           note: dto.note,

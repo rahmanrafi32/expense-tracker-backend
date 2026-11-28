@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId } from '../common/client-id';
 import { CreateCategoryDto } from './dto/create-category.dto';
 
 @Injectable()
@@ -29,10 +30,24 @@ export class CategoryService {
     });
   }
 
+  /** Retrying with the same client `id` returns the existing category (see client-id.ts). */
   async createUserCategory(
     userId: string,
     createCategoryDto: CreateCategoryDto,
   ) {
+    return createWithClientId(
+      createCategoryDto.id,
+      {
+        owned: (id) =>
+          this.prisma.category.findFirst({ where: { id, userId } }),
+        exists: async (id) =>
+          (await this.prisma.category.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, createCategoryDto),
+    );
+  }
+
+  private async insert(userId: string, createCategoryDto: CreateCategoryDto) {
     const existingCategory = await this.prisma.category.findFirst({
       where: {
         name: createCategoryDto.name,
@@ -50,6 +65,7 @@ export class CategoryService {
 
     return this.prisma.category.create({
       data: {
+        id: createCategoryDto.id,
         name: createCategoryDto.name,
         isDefault: false,
         isSystem: false,

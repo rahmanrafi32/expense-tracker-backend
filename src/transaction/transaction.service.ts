@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { TransactionType } from './enums/transaction-type.enum';
@@ -21,7 +22,23 @@ export class TransactionService {
     private allocationService: AllocationService,
   ) {}
 
+  /** Retrying with the same client `id` returns the existing transaction (see client-id.ts). */
   async create(userId: string, createTransactionDto: CreateTransactionDto) {
+    return createWithClientId(
+      createTransactionDto.id,
+      {
+        owned: (id) => nullIfNotFound(this.findOne(userId, id)),
+        exists: async (id) =>
+          (await this.prisma.transaction.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, createTransactionDto),
+    );
+  }
+
+  private async insert(
+    userId: string,
+    createTransactionDto: CreateTransactionDto,
+  ) {
     const book = await this.prisma.book.findFirst({
       where: { id: createTransactionDto.bookId, userId },
       select: { type: true },
@@ -89,6 +106,7 @@ export class TransactionService {
         async (tx: Prisma.TransactionClient) => {
           const newTransaction = await tx.transaction.create({
             data: {
+              id: createTransactionDto.id,
               bookId: createTransactionDto.bookId,
               type: createTransactionDto.type,
               date: dayjs(createTransactionDto.date).toDate(),
