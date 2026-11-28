@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId } from '../common/client-id';
 import {
   ExpenseStatus,
   Prisma,
@@ -28,7 +29,26 @@ export class RecurringExpenseService {
     private readonly allocationService: AllocationService,
   ) {}
 
+  /** Retrying with the same client `id` returns the existing expense (see client-id.ts). */
   async create(userId: string, dto: CreateRecurringExpenseDto) {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: async (id) => {
+          const owned = await this.prisma.reccuringExpenses.findFirst({
+            where: { id, book: { userId } },
+            select: { id: true },
+          });
+          return owned ? this.findCreated(owned.id) : null;
+        },
+        exists: async (id) =>
+          (await this.prisma.reccuringExpenses.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, dto),
+    );
+  }
+
+  private async insert(userId: string, dto: CreateRecurringExpenseDto) {
     const book = await this.prisma.book.findFirst({
       where: { id: dto.bookId, userId },
       select: { id: true },
@@ -71,6 +91,7 @@ export class RecurringExpenseService {
       async (tx: Prisma.TransactionClient) => {
         const recurringExpense = await tx.reccuringExpenses.create({
           data: {
+            id: dto.id,
             bookId: dto.bookId,
             name: dto.name,
             amount: decimalAmount,
@@ -100,9 +121,14 @@ export class RecurringExpenseService {
       },
     );
 
+    return this.findCreated(created);
+  }
+
+  /** The shape returned by `create`. */
+  private async findCreated(id: string) {
     const recurringExpense =
       await this.prisma.reccuringExpenses.findUniqueOrThrow({
-        where: { id: created },
+        where: { id },
         include: {
           category: { select: { id: true, name: true } },
           paymentMethod: { select: { id: true, name: true } },

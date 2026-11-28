@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId } from '../common/client-id';
 import { CreatePaymentMethodDto } from './dto/create-payment-method.dto';
 
 @Injectable()
@@ -24,7 +25,24 @@ export class PaymentMethodService {
     });
   }
 
+  /** Retrying with the same client `id` returns the existing payment method (see client-id.ts). */
   async createUserPaymentMethod(
+    userId: string,
+    createPaymentMethodDto: CreatePaymentMethodDto,
+  ) {
+    return createWithClientId(
+      createPaymentMethodDto.id,
+      {
+        owned: (id) =>
+          this.prisma.paymentMethod.findFirst({ where: { id, userId } }),
+        exists: async (id) =>
+          (await this.prisma.paymentMethod.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, createPaymentMethodDto),
+    );
+  }
+
+  private async insert(
     userId: string,
     createPaymentMethodDto: CreatePaymentMethodDto,
   ) {
@@ -47,6 +65,7 @@ export class PaymentMethodService {
 
     return this.prisma.paymentMethod.create({
       data: {
+        id: createPaymentMethodDto.id,
         name: createPaymentMethodDto.name,
         isDefault: false,
         isSystem: false,

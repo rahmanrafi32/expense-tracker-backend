@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client';
 import dayjs from 'dayjs';
 
 import { PrismaService } from '../database/prisma.service';
+import { createWithClientId } from '../common/client-id';
 import { CreateGoalDto } from './dto/create-goal';
 import { UpdateGoalDto } from './dto/update-goal';
 import { CreateGoalDepositDto } from './dto/create-goal-deposit';
@@ -16,7 +17,26 @@ import { getRemainingDuration } from '../utils/date-duration';
 export class GoalsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Retrying with the same client `id` returns the existing goal (see client-id.ts). */
   async create(userId: string, dto: CreateGoalDto) {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: async (id) => {
+          const goal = await this.prisma.goal.findFirst({
+            where: { id, book: { userId } },
+            include: { deposits: true },
+          });
+          return goal ? this.serializeGoal(goal) : null;
+        },
+        exists: async (id) =>
+          (await this.prisma.goal.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, dto),
+    );
+  }
+
+  private async insert(userId: string, dto: CreateGoalDto) {
     const book = await this.prisma.book.findFirst({
       where: {
         id: dto.bookId,
@@ -33,6 +53,7 @@ export class GoalsService {
 
     const goal = await this.prisma.goal.create({
       data: {
+        id: dto.id,
         bookId: dto.bookId,
         name: dto.name,
         targetAmount: new Prisma.Decimal(dto.targetAmount),
@@ -252,7 +273,31 @@ export class GoalsService {
     return this.serializeGoal(updatedGoal);
   }
 
+  /** Retrying with the same client `id` returns the existing deposit (see client-id.ts). */
   async addDeposit(userId: string, goalId: string, dto: CreateGoalDepositDto) {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: async (id) => {
+          const deposit = await this.prisma.goalDeposit.findFirst({
+            where: { id, goalId, goal: { book: { userId } } },
+          });
+          return deposit
+            ? { ...deposit, amount: deposit.amount.toFixed(2) }
+            : null;
+        },
+        exists: async (id) =>
+          (await this.prisma.goalDeposit.count({ where: { id } })) > 0,
+      },
+      () => this.insertDeposit(userId, goalId, dto),
+    );
+  }
+
+  private async insertDeposit(
+    userId: string,
+    goalId: string,
+    dto: CreateGoalDepositDto,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         {
@@ -291,6 +336,7 @@ export class GoalsService {
 
       const deposit = await tx.goalDeposit.create({
         data: {
+          id: dto.id,
           goalId,
           amount,
           note: dto.note,
