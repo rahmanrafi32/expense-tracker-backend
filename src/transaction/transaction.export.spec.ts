@@ -1,21 +1,40 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
-import { Prisma } from '@prisma/client';
 import { TransactionService } from './transaction.service';
 
 const BOOK_ID = '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a';
+const ROWS = [{ id: 'transaction', amount: new Prisma.Decimal('10.00') }];
+
+type EarlierTotal = {
+  type: 'INCOME' | 'EXPENSE';
+  _sum: { amount: Prisma.Decimal | null };
+};
 
 describe('Transaction export', () => {
-  function setup(book: { id: string } | null = { id: BOOK_ID }) {
+  function setup({
+    book = { id: BOOK_ID },
+    earlierTotals = [],
+  }: {
+    book?: { id: string } | null;
+    earlierTotals?: EarlierTotal[];
+  } = {}) {
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue(book) },
       transaction: {
         findMany: jest
           .fn<Promise<unknown[]>, [Prisma.TransactionFindManyArgs]>()
-          .mockResolvedValue([]),
+          .mockResolvedValue(ROWS),
+        groupBy: jest
+          .fn<Promise<EarlierTotal[]>, [Prisma.TransactionGroupByArgs]>()
+          .mockResolvedValue(earlierTotals),
       },
+      // Array form: resolve each queued query in order.
+      $transaction: jest.fn((queries: Promise<unknown>[]) =>
+        Promise.all(queries),
+      ),
     };
     return {
       prisma,
@@ -27,9 +46,11 @@ describe('Transaction export', () => {
     };
   }
 
-  it('returns the whole book in one query when no range is given', async () => {
+  it('returns the whole book from a zero opening balance when no range is given', async () => {
     const { prisma, service } = setup();
-    await service.findAllForExport('user', { bookId: BOOK_ID });
+    const result = await service.findAllForExport('user', { bookId: BOOK_ID });
+
+    expect(result).toEqual({ transactions: ROWS, openingBalance: '0.00' });
     expect(prisma.book.findFirst).toHaveBeenCalledWith({
       where: { id: BOOK_ID, userId: 'user' },
       select: { id: true },
@@ -39,23 +60,59 @@ describe('Transaction export', () => {
     expect(args.where).toEqual({ bookId: BOOK_ID });
     expect(args.take).toBeUndefined();
     expect(args.skip).toBeUndefined();
+    expect(args.select).toMatchObject({ loanId: true });
+    expect(prisma.transaction.groupBy).not.toHaveBeenCalled();
   });
 
-  it('limits the query to the requested range', async () => {
-    const { prisma, service } = setup();
-    await service.findAllForExport('user', {
+  it('limits the rows to the range and sums everything before it, loans included', async () => {
+    const { prisma, service } = setup({
+      earlierTotals: [
+        { type: 'EXPENSE', _sum: { amount: new Prisma.Decimal('250.75') } },
+        { type: 'INCOME', _sum: { amount: new Prisma.Decimal('1000.50') } },
+      ],
+    });
+    const result = await service.findAllForExport('user', {
       bookId: BOOK_ID,
       from: '2026-01-01T00:00:00.000Z',
       to: '2026-01-31T23:59:59.999Z',
     });
-    const args = prisma.transaction.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({
+
+    expect(result).toEqual({ transactions: ROWS, openingBalance: '749.75' });
+    expect(prisma.transaction.findMany.mock.calls[0][0].where).toEqual({
       bookId: BOOK_ID,
       date: {
         gte: new Date('2026-01-01T00:00:00.000Z'),
         lte: new Date('2026-01-31T23:59:59.999Z'),
       },
     });
+    // No `loanId` filter: loan cash is part of the book balance.
+    expect(prisma.transaction.groupBy.mock.calls[0][0].where).toEqual({
+      bookId: BOOK_ID,
+      date: { lt: new Date('2026-01-01T00:00:00.000Z') },
+    });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts from zero when nothing happened before the range', async () => {
+    const { service } = setup();
+    const result = await service.findAllForExport('user', {
+      bookId: BOOK_ID,
+      from: '2026-01-01T00:00:00.000Z',
+    });
+    expect(result.openingBalance).toBe('0.00');
+  });
+
+  it('can open with a negative balance', async () => {
+    const { service } = setup({
+      earlierTotals: [
+        { type: 'EXPENSE', _sum: { amount: new Prisma.Decimal('40') } },
+      ],
+    });
+    const result = await service.findAllForExport('user', {
+      bookId: BOOK_ID,
+      from: '2026-01-01T00:00:00.000Z',
+    });
+    expect(result.openingBalance).toBe('-40.00');
   });
 
   it('rejects a range whose start is after its end', async () => {
@@ -71,7 +128,7 @@ describe('Transaction export', () => {
   });
 
   it("rejects a book the user doesn't own", async () => {
-    const { prisma, service } = setup(null);
+    const { prisma, service } = setup({ book: null });
     await expect(
       service.findAllForExport('user', { bookId: BOOK_ID }),
     ).rejects.toBeInstanceOf(NotFoundException);
