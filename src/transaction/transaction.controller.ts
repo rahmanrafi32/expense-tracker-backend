@@ -19,6 +19,7 @@ import {
 import { TransactionService } from './transaction.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { AuthGuard } from '@nestjs/passport';
 import { type AuthenticatedRequest } from '../common';
 
@@ -71,6 +72,23 @@ export class TransactionController {
       categoryId,
       paymentMethodId,
     );
+  }
+
+  // Declared before `:id` so `/transactions/export` isn't matched as a transaction id.
+  @Get('export')
+  @ApiOperation({
+    summary:
+      'Get every transaction of a book for export, optionally within a date range',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'All matching transactions, newest first',
+  })
+  findAllForExport(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: ExportTransactionsQueryDto,
+  ) {
+    return this.transactionService.findAllForExport(req.user.userId, query);
   }
 
   @Get(':id')

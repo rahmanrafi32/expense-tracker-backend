@@ -7,6 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
 import { BookType, Prisma, Transaction } from '@prisma/client';
 import { BalanceService } from '../balance/balance.service';
@@ -189,6 +190,48 @@ export class TransactionService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Every transaction of a book in one response, newest first, optionally limited to a date
+   * range. Used for CSV export, so it skips pagination, totals, and running balances, and
+   * selects only the columns an export needs.
+   */
+  async findAllForExport(userId: string, query: ExportTransactionsQueryDto) {
+    const { bookId } = query;
+    const from = query.from ? new Date(query.from) : undefined;
+    const to = query.to ? new Date(query.to) : undefined;
+
+    if (from && to && from > to) {
+      throw new BadRequestException('`from` must not be after `to`');
+    }
+
+    const book = await this.prisma.book.findFirst({
+      where: { id: bookId, userId },
+      select: { id: true },
+    });
+
+    if (!book) {
+      throw new NotFoundException(`Book ${bookId} not found`);
+    }
+
+    return this.prisma.transaction.findMany({
+      where: {
+        bookId,
+        ...(from || to ? { date: { gte: from, lte: to } } : {}),
+      },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        type: true,
+        date: true,
+        amount: true,
+        remark: true,
+        createdAt: true,
+        category: { select: { id: true, name: true } },
+        paymentMethod: { select: { id: true, name: true } },
+      },
+    });
   }
 
   async findAllByBook(
