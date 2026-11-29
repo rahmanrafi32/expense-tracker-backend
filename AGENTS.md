@@ -89,7 +89,9 @@ analytics below.
   the balance (`dpsCashIn`/`dpsCashOut`) but are excluded from ordinary income,
   spending, savings, and spending trends. Installments are sequential; only the
   latest can be reversed, and the schedule (amount, tenure, start date) is
-  locked once one exists. DPS transactions can't be edited through transaction
+  locked once one exists. Deleting a DPS reverses all of its installment and
+  payout transactions (restoring consumed allocations) in one Prisma
+  transaction. DPS transactions can't be edited through transaction
   endpoints. Progress is derived in `src/dps/dps-progress.ts`, by calendar day
   in `APP_TIMEZONE`.
 - **Cash flow and analytics** — Daily projections with shortfall detection,

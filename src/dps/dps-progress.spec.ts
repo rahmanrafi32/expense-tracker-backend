@@ -4,6 +4,7 @@ import {
   estimateMaturity,
   installmentDueDate,
   maturityDate,
+  postingTime,
   serializeDps,
 } from './dps-progress';
 
@@ -117,10 +118,28 @@ describe('dps progress', () => {
   it('serializes date-only fields as calendar dates, newest installment first', () => {
     const body = serializeDps(
       { ...base, installments: [installment(1), installment(2)] },
-      '2026-03-01',
+      { today: '2026-03-01' },
     );
     expect(body.startDate).toBe('2026-01-31');
     expect(body.installments.map((item) => item.installmentNo)).toEqual([2, 1]);
     expect(body.installments[0].date).toBe('2026-02-01');
+    const listed = serializeDps(
+      { ...base, installments: [installment(1)] },
+      { withInstallments: false, today: '2026-03-01' },
+    );
+    expect(listed.installments).toEqual([]);
+    expect(listed.paidCount).toBe(1);
+  });
+
+  it('posts today’s payments at the current time and earlier ones at Dhaka noon', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-11-16T09:30:00Z'));
+    expect(postingTime('2026-11-16', '2026-11-16').toISOString()).toBe(
+      '2026-11-16T09:30:00.000Z',
+    );
+    expect(postingTime('2026-11-10', '2026-11-16').toISOString()).toBe(
+      '2026-11-10T06:00:00.000Z',
+    );
+    jest.useRealTimers();
   });
 });

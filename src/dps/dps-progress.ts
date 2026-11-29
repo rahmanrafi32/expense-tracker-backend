@@ -15,6 +15,18 @@ export const DPS_DUE_SOON_DAYS = 3;
 /** Today's calendar date in the app time zone, as `YYYY-MM-DD`. */
 export const dpsToday = () => dayjs().tz(APP_TIMEZONE).format('YYYY-MM-DD');
 
+/**
+ * When a DPS payment dated `day` (`YYYY-MM-DD`) is posted as a transaction. A payment made today
+ * gets the current time, so it lists first among today's transactions; a back-dated one gets
+ * local noon, so it stays on its calendar day in every report. (UTC midnight would show as
+ * 6:00 AM in Dhaka and sort below the day's other transactions.)
+ */
+export function postingTime(day: string, today = dpsToday()) {
+  return day === today
+    ? new Date()
+    : dayjs.tz(`${day}T12:00:00`, APP_TIMEZONE).toDate();
+}
+
 /** A `@db.Date` value (UTC midnight) as `YYYY-MM-DD`. */
 export const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
 
@@ -117,19 +129,28 @@ export function dpsProgress(dps: DpsWithInstallments, today = dpsToday()) {
   };
 }
 
-/** The API shape of a DPS: stored fields with date-only values as `YYYY-MM-DD`, plus progress. */
-export function serializeDps(dps: DpsWithInstallments, today = dpsToday()) {
+/**
+ * The API shape of a DPS: stored fields with date-only values as `YYYY-MM-DD`, plus progress.
+ * Lists leave the installment history out (`installments: []`); the detail includes it, newest
+ * first.
+ */
+export function serializeDps(
+  dps: DpsWithInstallments,
+  { withInstallments = true, today = dpsToday() } = {},
+) {
   const { installments, ...rest } = dps;
   return {
     ...rest,
     startDate: dateOnly(dps.startDate),
     closedDate: dps.closedDate ? dateOnly(dps.closedDate) : null,
     ...dpsProgress(dps, today),
-    installments: [...installments]
-      .sort((a, b) => b.installmentNo - a.installmentNo)
-      .map((installment) => ({
-        ...installment,
-        date: dateOnly(installment.date),
-      })),
+    installments: withInstallments
+      ? [...installments]
+          .sort((a, b) => b.installmentNo - a.installmentNo)
+          .map((installment) => ({
+            ...installment,
+            date: dateOnly(installment.date),
+          }))
+      : [],
   };
 }

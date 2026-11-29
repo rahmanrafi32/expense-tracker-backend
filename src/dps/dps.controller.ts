@@ -73,7 +73,9 @@ export class DpsController {
   }
 
   @Delete(':id')
-  @ApiOperation({ summary: 'Delete an open DPS without installments' })
+  @ApiOperation({
+    summary: 'Delete a DPS and reverse its installment and payout transactions',
+  })
   remove(
     @Request() req: AuthenticatedRequest,
     @Param('id', ParseUUIDPipe) id: string,
