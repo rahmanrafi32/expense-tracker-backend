@@ -194,7 +194,8 @@ export class TransactionService {
 
   /**
    * Every transaction of a book in one response, newest first, optionally limited to a date
-   * range. Used for CSV export, so it skips pagination, totals, and running balances, and
+   * range, plus the book's balance just before the range (`openingBalance`) so a statement can
+   * show running balances. Used for exports, so it skips pagination and per-row balances and
    * selects only the columns an export needs.
    */
   async findAllForExport(userId: string, query: ExportTransactionsQueryDto) {
@@ -215,7 +216,7 @@ export class TransactionService {
       throw new NotFoundException(`Book ${bookId} not found`);
     }
 
-    return this.prisma.transaction.findMany({
+    const list = this.prisma.transaction.findMany({
       where: {
         bookId,
         ...(from || to ? { date: { gte: from, lte: to } } : {}),
@@ -227,11 +228,42 @@ export class TransactionService {
         date: true,
         amount: true,
         remark: true,
+        loanId: true,
         createdAt: true,
         category: { select: { id: true, name: true } },
         paymentMethod: { select: { id: true, name: true } },
       },
     });
+
+    if (!from) {
+      // The whole history starts from zero.
+      return { transactions: await list, openingBalance: '0.00' };
+    }
+
+    // Balance just before the period: every earlier transaction, loans included, because the
+    // book balance includes loan cash (only income/expense totals exclude it). Repeatable read
+    // keeps the rows and the opening balance on the same snapshot.
+    const [transactions, earlierTotals] = await this.prisma.$transaction(
+      [
+        list,
+        this.prisma.transaction.groupBy({
+          by: ['type'],
+          where: { bookId, date: { lt: from } },
+          orderBy: { type: 'asc' },
+          _sum: { amount: true },
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    const sumOf = (type: 'INCOME' | 'EXPENSE') =>
+      earlierTotals.find((total) => total.type === type)?._sum?.amount ??
+      new Prisma.Decimal(0);
+    const openingBalance = new Prisma.Decimal(sumOf('INCOME'))
+      .minus(sumOf('EXPENSE'))
+      .toFixed(2);
+
+    return { transactions, openingBalance };
   }
 
   async findAllByBook(
