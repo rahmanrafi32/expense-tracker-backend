@@ -25,11 +25,16 @@ model Transaction {
   loanRepayment          LoanRepayment?
   allocationConsumptions AllocationConsumption[]
 
+  dpsId          String?
+  dps            Dps?            @relation(fields: [dpsId], references: [id], onDelete: Cascade)
+  dpsInstallment DpsInstallment?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([bookId, date, createdAt, id])
   @@index([loanId])
+  @@index([dpsId])
 }
 
 enum TransactionType {

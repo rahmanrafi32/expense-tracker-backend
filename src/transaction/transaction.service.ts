@@ -229,6 +229,7 @@ export class TransactionService {
         amount: true,
         remark: true,
         loanId: true,
+        dpsId: true,
         createdAt: true,
         category: { select: { id: true, name: true } },
         paymentMethod: { select: { id: true, name: true } },
@@ -367,11 +368,12 @@ export class TransactionService {
           paymentMethod: { select: { id: true, name: true } },
           loan: { select: { id: true, personName: true, direction: true } },
           loanRepayment: { select: { id: true } },
+          dps: { select: { id: true, bankName: true } },
         },
       }),
       this.prisma.transaction.groupBy({
         by: ['type'],
-        where: { ...where, loanId: null },
+        where: { ...where, loanId: null, dpsId: null },
         orderBy: { type: 'asc' },
         _sum: { amount: true },
       }),
@@ -410,6 +412,7 @@ export class TransactionService {
       include: {
         loan: { select: { id: true, personName: true, direction: true } },
         loanRepayment: { select: { id: true } },
+        dps: { select: { id: true, bankName: true } },
         category: {
           select: {
             id: true,
@@ -450,6 +453,12 @@ export class TransactionService {
     if (existingTransaction.loanId) {
       throw new BadRequestException(
         'Use loan endpoints to correct loan transactions',
+      );
+    }
+
+    if (existingTransaction.dpsId) {
+      throw new BadRequestException(
+        'Use DPS endpoints to correct DPS transactions',
       );
     }
 
@@ -572,6 +581,11 @@ export class TransactionService {
     if (transaction.loanId) {
       throw new BadRequestException(
         'Use loan endpoints to delete loan transactions',
+      );
+    }
+    if (transaction.dpsId) {
+      throw new BadRequestException(
+        'Use DPS endpoints to delete DPS transactions',
       );
     }
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {

@@ -1,4 +1,5 @@
 import { loanProgress } from '../loans/loans.service';
+import { dpsProgress, installmentDueDate } from '../dps/dps-progress';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
@@ -52,6 +53,7 @@ export class CashFlowService {
       recurringBills,
       sinkingFunds,
       loans,
+      dpsAccounts,
     ] = await Promise.all([
       this.spendingTrendsService.getSpendingTrendForBook(dto.bookId),
       this.prisma.transaction.groupBy({
@@ -70,7 +72,13 @@ export class CashFlowService {
             lte: endDate.endOf('day').toDate(),
           },
         },
-        select: { type: true, amount: true, date: true, loanId: true },
+        select: {
+          type: true,
+          amount: true,
+          date: true,
+          loanId: true,
+          dpsId: true,
+        },
       }),
       this.prisma.reccuringExpenses.findMany({
         where: {
@@ -95,6 +103,10 @@ export class CashFlowService {
         },
         include: { repayments: true },
       }),
+      this.prisma.dps.findMany({
+        where: { bookId: dto.bookId, status: 'ACTIVE' },
+        include: { installments: true },
+      }),
     ]);
 
     const incomeTotal = new Prisma.Decimal(
@@ -116,7 +128,11 @@ export class CashFlowService {
         transaction.type === TransactionType.INCOME ? amount : amount.negated();
 
       this.addEvent(transactionEvents, transactionDate, signedAmount);
-      if (transaction.type === TransactionType.INCOME && !transaction.loanId) {
+      if (
+        transaction.type === TransactionType.INCOME &&
+        !transaction.loanId &&
+        !transaction.dpsId
+      ) {
         incomeMonthsWithPlans.add(transactionDate.format('YYYY-MM'));
       }
     }
@@ -134,6 +150,35 @@ export class CashFlowService {
           ? loan.outstandingAmount
           : loan.outstandingAmount.negated(),
       );
+    }
+
+    // Remaining DPS installments go out on their due dates (missed ones on the first projection
+    // day), and the expected payout comes back on the maturity date.
+    for (const dps of dpsAccounts) {
+      const progress = dpsProgress(dps);
+      for (let n = progress.paidCount + 1; n <= dps.tenureMonths; n += 1) {
+        const dueDay = dayjs(installmentDueDate(dps.startDate, n));
+        if (dueDay.isAfter(endDate, 'day')) break;
+        this.addEvent(
+          transactionEvents,
+          dueDay.isBefore(projectionStartDate, 'day')
+            ? projectionStartDate
+            : dueDay,
+          dps.installmentAmount.negated(),
+        );
+      }
+      const maturityDay = dayjs(progress.maturityDate);
+      if (
+        progress.expectedMaturityAmount &&
+        !maturityDay.isAfter(endDate, 'day')
+      )
+        this.addEvent(
+          transactionEvents,
+          maturityDay.isBefore(projectionStartDate, 'day')
+            ? projectionStartDate
+            : maturityDay,
+          progress.expectedMaturityAmount,
+        );
     }
 
     const syntheticIncomeEvents = new Map<string, Prisma.Decimal>();
