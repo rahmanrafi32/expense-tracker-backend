@@ -45,6 +45,12 @@ const payment: DpsInstallmentDto = {
   paymentMethodId: 'method',
 };
 
+/** The `data` of a Prisma call mock's first call, typed for assertions. */
+function firstData(mock: jest.Mock) {
+  const [[args]] = mock.mock.calls as unknown as [[{ data: object }]];
+  return args.data;
+}
+
 function setup(dps: DpsRecord = original) {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
@@ -106,27 +112,33 @@ describe('DpsService', () => {
     await service.payInstallment('user', 'dps', {
       ...payment,
       fineAmount: '50.00',
+      notes: 'Paid at branch',
     });
-    const posted = tx.transaction.create.mock.calls[0][0] as {
-      data: {
-        type: string;
-        dpsId: string;
-        amount: Prisma.Decimal;
-        remark: string;
-      };
-    };
+    const [[posted]] = tx.transaction.create.mock.calls as unknown as [
+      [
+        {
+          data: {
+            type: string;
+            dpsId: string;
+            amount: Prisma.Decimal;
+            remark: string;
+            date: Date;
+          };
+        },
+      ],
+    ];
     expect(posted.data).toMatchObject({
       type: 'EXPENSE',
       dpsId: 'dps',
-      remark: 'DPS installment 2/2 · City Bank',
+      remark: 'DPS installment 2/2 · City Bank · Paid at branch',
     });
+    // Paid today: posted at the current time, so it lists first among today's transactions.
+    expect(posted.data.date.toISOString()).toBe('2026-11-16T06:00:00.000Z');
     expect(posted.data.amount.toFixed(2)).toBe('5050.00');
     expect(allocation.consumeUnallocated).toHaveBeenCalled();
-    expect(tx.dpsInstallment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        installmentNo: 2,
-        transactionId: 'transaction',
-      }),
+    expect(firstData(tx.dpsInstallment.create)).toMatchObject({
+      installmentNo: 2,
+      transactionId: 'transaction',
     });
     expect(balance.updateBookBalance).toHaveBeenCalledWith(tx, 'book');
     expect(tx.$queryRaw).toHaveBeenCalled();
@@ -176,13 +188,13 @@ describe('DpsService', () => {
       amount: '9000.00',
       kind: DpsStatus.ENCASHED,
     });
-    expect(tx.transaction.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ type: 'INCOME', dpsId: 'dps' }),
+    expect(firstData(tx.transaction.create)).toMatchObject({
+      type: 'INCOME',
+      dpsId: 'dps',
     });
     expect(allocation.consumeUnallocated).not.toHaveBeenCalled();
-    expect(tx.dps.update).toHaveBeenCalledWith({
-      where: { id: 'dps' },
-      data: expect.objectContaining({ status: DpsStatus.ENCASHED }),
+    expect(firstData(tx.dps.update)).toMatchObject({
+      status: DpsStatus.ENCASHED,
     });
 
     await expect(
@@ -217,16 +229,29 @@ describe('DpsService', () => {
     ).resolves.toBeDefined();
   });
 
-  it('deletes only an open DPS without installments', async () => {
-    await expect(
-      setup({ ...original, installments: [installment(1)] }).service.remove(
-        'user',
-        'dps',
-      ),
-    ).rejects.toThrow(BadRequestException);
-    await expect(setup().service.remove('user', 'dps')).resolves.toEqual({
+  it('deletes a DPS with its history, reversing every linked transaction', async () => {
+    const { service, tx, balance } = setup({
+      ...original,
+      status: DpsStatus.MATURED,
+      installments: [installment(1), installment(2)],
+    });
+    tx.transaction.findMany.mockResolvedValueOnce([
+      { id: 't1' },
+      { id: 't2' },
+      { id: 'payout' },
+    ]);
+    await expect(service.remove('user', 'dps')).resolves.toEqual({
       id: 'dps',
     });
+    expect(tx.transaction.findMany).toHaveBeenCalledWith({
+      where: { dpsId: 'dps' },
+      select: { id: true },
+    });
+    expect(tx.transaction.delete).toHaveBeenCalledTimes(3);
+    expect(tx.allocationBatch.update).toHaveBeenCalled();
+    expect(tx.dps.delete).toHaveBeenCalledWith({ where: { id: 'dps' } });
+    expect(balance.updateBookBalance).toHaveBeenCalledWith(tx, 'book');
+    expect(tx.$queryRaw).toHaveBeenCalled();
   });
 
   it('validates create payloads', async () => {

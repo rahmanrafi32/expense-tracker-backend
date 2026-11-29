@@ -18,6 +18,7 @@ import {
   dpsProgress,
   dpsToday,
   maturityDate,
+  postingTime,
   serializeDps,
 } from './dps-progress';
 
@@ -124,6 +125,12 @@ export class DpsService {
     await tx.transaction.delete({ where: { id: transactionId } });
   }
 
+  /** The transaction keeps its DPS context; the user's note is added to it, not swapped in. */
+  private remark(base: string, notes?: string) {
+    const note = notes?.trim();
+    return note ? `${base} · ${note}` : base;
+  }
+
   private checkMaturity(maturityAmount: Prisma.Decimal | null | undefined) {
     if (maturityAmount && maturityAmount.lte(0))
       throw new BadRequestException(
@@ -167,7 +174,7 @@ export class DpsService {
       orderBy: [{ status: 'asc' }, { startDate: 'asc' }, { id: 'asc' }],
     });
     // Lists carry progress only; the installment history comes with the detail.
-    return list.map((dps) => ({ ...serializeDps(dps), installments: [] }));
+    return list.map((dps) => serializeDps(dps, { withInstallments: false }));
   }
 
   async findOne(userId: string, id: string) {
@@ -271,14 +278,22 @@ export class DpsService {
     });
   }
 
+  /**
+   * Deletes a DPS with its whole history: every installment and payout transaction is reversed
+   * (restoring the unallocated cash it consumed), then the balance is recalculated.
+   */
   async remove(userId: string, id: string) {
     return this.prisma.$transaction(async (tx) => {
       const dps = await this.dps(tx, userId, id, true);
-      if (dps.installments.length || dps.status !== DpsStatus.ACTIVE)
-        throw new BadRequestException(
-          'Reverse its installments and payout before deleting a DPS',
-        );
+      const transactions = await tx.transaction.findMany({
+        where: { dpsId: id },
+        select: { id: true },
+      });
+      // Deleting a transaction also deletes its installment row (cascade).
+      for (const transaction of transactions)
+        await this.reverse(tx, transaction.id);
       await tx.dps.delete({ where: { id } });
+      await this.balance.updateBookBalance(tx, dps.bookId);
       return { id };
     });
   }
@@ -290,8 +305,9 @@ export class DpsService {
 
   async payInstallment(userId: string, id: string, dto: DpsInstallmentDto) {
     const amount = this.positive(dto.amount);
-    const fineAmount =
-      dto.fineAmount === undefined ? null : new Prisma.Decimal(dto.fineAmount);
+    // A zero fine is no fine.
+    const fine = new Prisma.Decimal(dto.fineAmount ?? 0);
+    const fineAmount = fine.isZero() ? null : fine;
     const date = this.actualDate(dto.date);
     return this.prisma.$transaction(async (tx) => {
       const dps = await this.dps(tx, userId, id, true);
@@ -307,11 +323,12 @@ export class DpsService {
           dpsId: dps.id,
           type: 'EXPENSE',
           amount: total,
-          date,
+          date: postingTime(dto.date),
           paymentMethodId: method.id,
-          remark:
-            dto.notes ||
+          remark: this.remark(
             `DPS installment ${installmentNo}/${dps.tenureMonths} · ${dps.bankName}`,
+            dto.notes,
+          ),
         },
       });
       await this.allocation.consumeUnallocated(
@@ -325,7 +342,7 @@ export class DpsService {
           dpsId: dps.id,
           installmentNo,
           amount,
-          fineAmount: fineAmount && !fineAmount.isZero() ? fineAmount : null,
+          fineAmount,
           date,
           notes: dto.notes || null,
           transactionId: transaction.id,
@@ -378,11 +395,12 @@ export class DpsService {
           dpsId: dps.id,
           type: 'INCOME',
           amount,
-          date,
+          date: postingTime(dto.date),
           paymentMethodId: method.id,
-          remark:
-            dto.notes ||
+          remark: this.remark(
             `DPS ${dto.kind === DpsStatus.MATURED ? 'maturity' : 'encashment'} · ${dps.bankName}`,
+            dto.notes,
+          ),
         },
       });
       await tx.dps.update({
