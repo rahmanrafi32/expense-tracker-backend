@@ -1,0 +1,48 @@
+enum DpsStatus {
+  ACTIVE
+  MATURED
+  ENCASHED
+}
+
+/// A Deposit Pension Scheme: a fixed monthly installment paid to a bank for a fixed tenure.
+model Dps {
+  id                String           @id @default(uuid())
+  bookId            String
+  book              Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  bankName          String           @db.VarChar(200)
+  /// A nickname or the last digits only; never a full account number.
+  accountLabel      String?          @db.VarChar(100)
+  installmentAmount Decimal          @db.Decimal(14, 2)
+  tenureMonths      Int
+  /// Due date of the first installment; installment n is due n-1 months later.
+  startDate         DateTime         @db.Date
+  interestRate      Decimal?         @db.Decimal(5, 2)
+  /// The bank's quoted maturity amount, when the user knows it.
+  maturityAmount    Decimal?         @db.Decimal(14, 2)
+  status            DpsStatus        @default(ACTIVE)
+  closedDate        DateTime?        @db.Date
+  payoutAmount      Decimal?         @db.Decimal(14, 2)
+  notes             String?
+  installments      DpsInstallment[]
+  transactions      Transaction[]
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([bookId, status])
+}
+
+model DpsInstallment {
+  id            String      @id @default(uuid())
+  dpsId         String
+  dps           Dps         @relation(fields: [dpsId], references: [id], onDelete: Cascade)
+  installmentNo Int
+  amount        Decimal     @db.Decimal(14, 2)
+  fineAmount    Decimal?    @db.Decimal(14, 2)
+  date          DateTime    @db.Date
+  notes         String?
+  transactionId String      @unique
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime    @default(now())
+
+  @@unique([dpsId, installmentNo])
+}

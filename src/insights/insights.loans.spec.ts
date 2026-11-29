@@ -17,7 +17,8 @@ describe('Loan reporting', () => {
       .mockResolvedValueOnce([
         { type: 'INCOME', _sum: { amount: new Prisma.Decimal('300') } },
         { type: 'EXPENSE', _sum: { amount: new Prisma.Decimal('50') } },
-      ]);
+      ])
+      .mockResolvedValueOnce([]);
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
       transaction: { groupBy },

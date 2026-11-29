@@ -82,6 +82,16 @@ analytics below.
   expected payoff dates, due/overdue flags, summaries, and cash-flow forecasts.
   Loan principal changes cash balances but is excluded from ordinary income,
   spending, savings, and spending trends.
+- **DPS (deposit pension schemes)** — Fixed monthly installments for a fixed
+  tenure, derived due/missed/overdue state, optional quoted or estimated
+  maturity, and matured/encashed payouts. Installments post `EXPENSE` and
+  payouts post `INCOME` transactions with a `dpsId`; like loan cash they move
+  the balance (`dpsCashIn`/`dpsCashOut`) but are excluded from ordinary income,
+  spending, savings, and spending trends. Installments are sequential; only the
+  latest can be reversed, and the schedule (amount, tenure, start date) is
+  locked once one exists. DPS transactions can't be edited through transaction
+  endpoints. Progress is derived in `src/dps/dps-progress.ts`, by calendar day
+  in `APP_TIMEZONE`.
 - **Cash flow and analytics** — Daily projections with shortfall detection,
   spending trends, monthly dashboards, category/payment-method breakdowns,
   and yearly trends.
@@ -110,6 +120,7 @@ analytics below.
 | `src/emergency-funds/` | Emergency-fund entries, withdrawals, repayments, and summaries |
 | `src/sinking-funds/` | Sinking funds and deposits |
 | `src/loans/` | Book-scoped loans, repayments, reversals, summaries, and DTOs |
+| `src/dps/` | DPS accounts, installments, payouts, progress helpers, and DTOs |
 | `src/email-notification/` | Password-reset email delivery through Resend |
 | `src/database/` | Global Prisma service and database module |
 | `src/prisma/` | Prisma schema fragments, `schema.prisma`, and migrations |

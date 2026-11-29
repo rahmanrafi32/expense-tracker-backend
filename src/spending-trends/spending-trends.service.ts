@@ -34,6 +34,7 @@ export class SpendingTrendsService {
       where: {
         bookId,
         loanId: null,
+        dpsId: null,
         date: {
           gte: startDate.toDate(),
           lt: endDate.toDate(),

@@ -30,12 +30,13 @@ export class InsightsService {
     await this.ensureBookOwnership(userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
-    const [totals, openingTotals, loanTotals] = await Promise.all([
+    const [totals, openingTotals, loanTotals, dpsTotals] = await Promise.all([
       this.prisma.transaction.groupBy({
         by: ['type'],
         where: {
           bookId: dto.bookId,
           loanId: null,
+          dpsId: null,
           date: { gte: startDate, lt: endDate },
         },
         _sum: { amount: true },
@@ -50,6 +51,15 @@ export class InsightsService {
         where: {
           bookId: dto.bookId,
           loanId: { not: null },
+          date: { gte: startDate, lt: endDate },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.groupBy({
+        by: ['type'],
+        where: {
+          bookId: dto.bookId,
+          dpsId: { not: null },
           date: { gte: startDate, lt: endDate },
         },
         _sum: { amount: true },
@@ -79,8 +89,19 @@ export class InsightsService {
       loanTotals.find((t) => t.type === TransactionType.EXPENSE)?._sum.amount ??
         0,
     ).toNumber();
-    const availableCash = openingBalance + totalIncome + loanCashIn;
-    const closingBalance = availableCash - totalExpense - loanCashOut;
+    // DPS installments are savings and payouts return them, so like loan cash they move the
+    // balance without counting as ordinary income or spending.
+    const dpsCashIn = new Prisma.Decimal(
+      dpsTotals.find((t) => t.type === TransactionType.INCOME)?._sum.amount ??
+        0,
+    ).toNumber();
+    const dpsCashOut = new Prisma.Decimal(
+      dpsTotals.find((t) => t.type === TransactionType.EXPENSE)?._sum.amount ??
+        0,
+    ).toNumber();
+    const availableCash = openingBalance + totalIncome + loanCashIn + dpsCashIn;
+    const closingBalance =
+      availableCash - totalExpense - loanCashOut - dpsCashOut;
     const cashShortfall = Math.max(0, -closingBalance);
     const netSavings = totalIncome - totalExpense;
     const savingsRate = totalIncome > 0 ? (netSavings / totalIncome) * 100 : 0;
@@ -90,6 +111,8 @@ export class InsightsService {
       totalExpense,
       loanCashIn,
       loanCashOut,
+      dpsCashIn,
+      dpsCashOut,
       netSavings,
       savingsRate: Math.round(savingsRate * 100) / 100,
       openingBalance: Math.round(openingBalance * 100) / 100,
@@ -108,6 +131,7 @@ export class InsightsService {
       where: {
         bookId: dto.bookId,
         loanId: null,
+        dpsId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -164,6 +188,7 @@ export class InsightsService {
       where: {
         bookId: dto.bookId,
         loanId: null,
+        dpsId: null,
         date: { gte: startDate, lt: endDate },
       },
       select: { type: true, amount: true, date: true },
@@ -205,6 +230,7 @@ export class InsightsService {
       where: {
         bookId: dto.bookId,
         loanId: null,
+        dpsId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -237,6 +263,7 @@ export class InsightsService {
       where: {
         bookId: dto.bookId,
         loanId: null,
+        dpsId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -281,6 +308,7 @@ export class InsightsService {
       where: {
         bookId: dto.bookId,
         loanId: null,
+        dpsId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
