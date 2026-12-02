@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
@@ -40,5 +43,18 @@ export class TransferController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.transfers.findOne(req.user.userId, id);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Delete a transfer with its fee, undo any allocation it made, and recalculate both books. 404 means it is already gone',
+  })
+  async remove(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    await this.transfers.remove(req.user.userId, id);
   }
 }

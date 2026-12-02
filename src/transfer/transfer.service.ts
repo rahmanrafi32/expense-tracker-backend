@@ -64,6 +64,64 @@ export class TransferService {
     return toDetail(transfer);
   }
 
+  /**
+   * Deletes a transfer with its legs and fee, undoes the allocation of money it brought into an
+   * ESCROW book, gives back the unallocated money its outgoing leg and fee used, and
+   * recalculates both books. A side whose book was deleted is already gone and is skipped.
+   */
+  async remove(userId: string, id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "Transfer" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE
+      `;
+      if (!locked.length)
+        throw new NotFoundException(`Transfer ${id} not found`);
+
+      const transfer = await tx.transfer.findUniqueOrThrow({
+        where: { id },
+        select: {
+          fromBookId: true,
+          toBookId: true,
+          feeTransactionId: true,
+          legs: { select: { id: true, type: true } },
+        },
+      });
+      const bookIds = [
+        ...new Set(
+          [transfer.fromBookId, transfer.toBookId].filter(
+            (bookId): bookId is string => bookId !== null,
+          ),
+        ),
+      ].sort();
+      if (bookIds.length)
+        await tx.$queryRaw`
+          SELECT "id" FROM "Book" WHERE "id" IN (${Prisma.join(bookIds)}) ORDER BY "id" FOR UPDATE
+        `;
+
+      const incoming = transfer.legs.find(
+        (leg) => leg.type === TransactionType.TRANSFER_IN,
+      );
+      if (incoming) await this.allocation.undoAllocation(tx, incoming.id);
+      const spending = [
+        ...transfer.legs
+          .filter((leg) => leg.type === TransactionType.TRANSFER_OUT)
+          .map((leg) => leg.id),
+        ...(transfer.feeTransactionId ? [transfer.feeTransactionId] : []),
+      ];
+      await this.allocation.restoreConsumed(tx, spending);
+
+      if (transfer.feeTransactionId)
+        await tx.transaction.delete({
+          where: { id: transfer.feeTransactionId },
+        });
+      // Deleting the transfer deletes its legs.
+      await tx.transfer.delete({ where: { id } });
+
+      for (const bookId of bookIds)
+        await this.balance.updateBookBalance(tx, bookId);
+    });
+  }
+
   private async insert(
     userId: string,
     dto: CreateTransferDto,

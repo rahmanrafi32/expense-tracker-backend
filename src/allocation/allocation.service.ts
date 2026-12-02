@@ -515,6 +515,86 @@ export class AllocationService {
     }
   }
 
+  /**
+   * Gives back the unallocated money that `transactionIds` used (see `consumeUnallocated`), before
+   * those transactions are deleted. Deleting them then removes the consumption rows.
+   */
+  async restoreConsumed(
+    tx: Prisma.TransactionClient,
+    transactionIds: readonly string[],
+  ) {
+    if (!transactionIds.length) return;
+    const consumptions = await tx.allocationConsumption.findMany({
+      where: { transactionId: { in: [...transactionIds] } },
+      select: { batchId: true, amount: true },
+    });
+    for (const consumption of consumptions)
+      await tx.allocationBatch.update({
+        where: { id: consumption.batchId },
+        data: { unallocatedAmount: { increment: consumption.amount } },
+      });
+  }
+
+  /**
+   * Undoes the allocation of the money `sourceTransactionId` brought in, before that transaction
+   * is deleted:
+   * - removes the goal and sinking-fund deposits it made and takes their amounts back out;
+   * - removes the automatic emergency repayment it wrote;
+   * - deletes the allocation batch.
+   *
+   * A deposit or repayment the user already removed by hand is skipped, because removing it
+   * already corrected the balance. A repayment paired with an income row belongs to that income
+   * and is left alone. Unallocated money of this batch that later expenses used stays spent.
+   */
+  async undoAllocation(
+    tx: Prisma.TransactionClient,
+    sourceTransactionId: string,
+  ) {
+    const batch = await tx.allocationBatch.findUnique({
+      where: { sourceTransactionId },
+      select: {
+        id: true,
+        allocations: {
+          select: {
+            emergencyFundId: true,
+            goalDeposit: { select: { id: true, goalId: true, amount: true } },
+            sinkingFundDeposit: {
+              select: { id: true, sinkingFundId: true, amount: true },
+            },
+          },
+        },
+      },
+    });
+    if (!batch) return;
+
+    for (const allocation of batch.allocations) {
+      const { goalDeposit, sinkingFundDeposit, emergencyFundId } = allocation;
+      if (goalDeposit) {
+        await tx.goalDeposit.delete({ where: { id: goalDeposit.id } });
+        await tx.goal.update({
+          where: { id: goalDeposit.goalId },
+          data: { savedAmount: { decrement: goalDeposit.amount } },
+        });
+      }
+      if (sinkingFundDeposit) {
+        await tx.sinkingFundDeposit.delete({
+          where: { id: sinkingFundDeposit.id },
+        });
+        await tx.sinkingFund.update({
+          where: { id: sinkingFundDeposit.sinkingFundId },
+          data: { savedAmount: { decrement: sinkingFundDeposit.amount } },
+        });
+      }
+      if (
+        emergencyFundId &&
+        (await tx.transaction.count({ where: { emergencyFundId } })) === 0
+      )
+        await tx.emergencyFund.delete({ where: { id: emergencyFundId } });
+    }
+
+    await tx.allocationBatch.delete({ where: { id: batch.id } });
+  }
+
   async reconcileBook(
     tx: Prisma.TransactionClient,
     bookId: string,
