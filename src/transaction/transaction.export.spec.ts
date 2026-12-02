@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
@@ -9,7 +9,7 @@ const BOOK_ID = '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a';
 const ROWS = [{ id: 'transaction', amount: new Prisma.Decimal('10.00') }];
 
 type EarlierTotal = {
-  type: 'INCOME' | 'EXPENSE';
+  type: TransactionType;
   _sum: { amount: Prisma.Decimal | null };
 };
 
@@ -113,6 +113,27 @@ describe('Transaction export', () => {
       from: '2026-01-01T00:00:00.000Z',
     });
     expect(result.openingBalance).toBe('-40.00');
+  });
+
+  it('counts transfers and wallet opening balances in the opening balance', async () => {
+    const { service } = setup({
+      earlierTotals: [
+        { type: 'INCOME', _sum: { amount: new Prisma.Decimal('1000') } },
+        { type: 'EXPENSE', _sum: { amount: new Prisma.Decimal('100') } },
+        {
+          type: 'OPENING_BALANCE',
+          _sum: { amount: new Prisma.Decimal('200') },
+        },
+        { type: 'TRANSFER_OUT', _sum: { amount: new Prisma.Decimal('450') } },
+        { type: 'TRANSFER_IN', _sum: { amount: new Prisma.Decimal('300.25') } },
+      ],
+    });
+    const result = await service.findAllForExport('user', {
+      bookId: BOOK_ID,
+      from: '2026-01-01T00:00:00.000Z',
+    });
+    // 1000 − 100 + 200 − 450 + 300.25
+    expect(result.openingBalance).toBe('950.25');
   });
 
   it('rejects a range whose start is after its end', async () => {

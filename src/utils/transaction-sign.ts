@@ -6,10 +6,13 @@ export type SignedRow = {
   amount: Prisma.Decimal.Value;
 };
 
-/** One group of a `transaction.groupBy({ by: ['type'], _sum: { amount: true } })` result. */
+/**
+ * One group of a `transaction.groupBy({ by: ['type'], _sum: { amount: true } })` result. Prisma
+ * types `_sum` as optional when the groupBy also has an `orderBy`.
+ */
 export type TypeTotal = {
   type: TransactionType;
-  _sum: { amount: Prisma.Decimal | null };
+  _sum?: { amount?: Prisma.Decimal | null };
 };
 
 /**
@@ -54,14 +57,14 @@ export function typeTotal(
   type: TransactionType,
 ): Prisma.Decimal {
   return new Prisma.Decimal(
-    totals.find((total) => total.type === type)?._sum.amount ?? 0,
+    totals.find((total) => total.type === type)?._sum?.amount ?? 0,
   );
 }
 
 /** The net balance change of a groupBy-by-type result, counting every type with its sign. */
 export function netOfTypeTotals(totals: readonly TypeTotal[]): Prisma.Decimal {
   return totals.reduce(
-    (net, total) => net.plus(signedAmount(total.type, total._sum.amount ?? 0)),
+    (net, total) => net.plus(signedAmount(total.type, total._sum?.amount ?? 0)),
     new Prisma.Decimal(0),
   );
 }

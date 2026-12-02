@@ -14,6 +14,7 @@ import { BalanceService } from '../balance/balance.service';
 import { type TransactionUpdateData } from './types/transaction-update-data.type';
 import { AllocationService } from '../allocation/allocation.service';
 import dayjs from 'dayjs';
+import { netOfTypeTotals } from '../utils/transaction-sign';
 
 @Injectable()
 export class TransactionService {
@@ -257,12 +258,8 @@ export class TransactionService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    const sumOf = (type: 'INCOME' | 'EXPENSE') =>
-      earlierTotals.find((total) => total.type === type)?._sum?.amount ??
-      new Prisma.Decimal(0);
-    const openingBalance = new Prisma.Decimal(sumOf('INCOME'))
-      .minus(sumOf('EXPENSE'))
-      .toFixed(2);
+    // Transfers and wallet opening balances moved the book's cash too.
+    const openingBalance = netOfTypeTotals(earlierTotals).toFixed(2);
 
     return { transactions, openingBalance };
   }
