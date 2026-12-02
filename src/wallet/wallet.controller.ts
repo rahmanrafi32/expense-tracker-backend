@@ -2,6 +2,9 @@ import {
   Body,
   Controller,
   Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Request,
@@ -11,6 +14,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { type AuthenticatedRequest } from '../common';
 import { CreateWalletDto } from './dto/create-wallet.dto';
+import { UpdateWalletDto } from './dto/update-wallet.dto';
 import { WalletQueryDto } from './dto/wallet-query.dto';
 import { WalletService } from './wallet.service';
 
@@ -34,5 +38,18 @@ export class WalletController {
   })
   create(@Request() req: AuthenticatedRequest, @Body() dto: CreateWalletDto) {
     return this.wallets.create(req.user.userId, dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary:
+      "Change a wallet's default, order, archived state or opening balance",
+  })
+  update(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateWalletDto,
+  ) {
+    return this.wallets.update(req.user.userId, id, dto);
   }
 }

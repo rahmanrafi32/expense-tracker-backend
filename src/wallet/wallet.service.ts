@@ -10,6 +10,7 @@ import { createWithClientId } from '../common/client-id';
 import { PrismaService } from '../database/prisma.service';
 import { netOfTypeTotals } from '../utils/transaction-sign';
 import { CreateWalletDto } from './dto/create-wallet.dto';
+import { UpdateWalletDto } from './dto/update-wallet.dto';
 import { WalletQueryDto } from './dto/wallet-query.dto';
 import { WalletList, WalletView } from './wallet.types';
 
@@ -191,11 +192,7 @@ export class WalletService {
       [
         this.typeTotals({ bookId: query.bookId }),
         ...others.map((wallet) =>
-          this.typeTotals({
-            bookId: query.bookId,
-            paymentMethodId: wallet.paymentMethodId,
-            date: { gte: wallet.startsAt ?? undefined },
-          }),
+          this.typeTotals(walletRowsWhere({ ...wallet, bookId: query.bookId })),
         ),
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -236,6 +233,166 @@ export class WalletService {
     };
   }
 
+  /** Changes a wallet's default, order, archived state or opening balance. */
+  async update(
+    userId: string,
+    id: string,
+    dto: UpdateWalletDto,
+  ): Promise<WalletView> {
+    await this.prisma.$transaction(async (tx) => {
+      const found = await tx.bookWallet.findFirst({
+        where: { id, book: { userId } },
+        select: { bookId: true },
+      });
+      if (!found) throw new NotFoundException(`Wallet ${id} not found`);
+
+      // Serialises wallet changes and balance updates for the book.
+      await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${found.bookId} FOR UPDATE`;
+      const wallet = await tx.bookWallet.findUniqueOrThrow({
+        where: { id },
+        select: {
+          id: true,
+          bookId: true,
+          paymentMethodId: true,
+          isMain: true,
+          isDefault: true,
+          startsAt: true,
+          archivedAt: true,
+          openingTransactionId: true,
+        },
+      });
+      const archived = dto.archived ?? wallet.archivedAt !== null;
+
+      if (dto.openingBalance !== undefined) {
+        if (wallet.isMain || !wallet.startsAt) {
+          throw new BadRequestException(
+            "The main wallet has no opening balance: its balance is the book's own history",
+          );
+        }
+        if (wallet.archivedAt && dto.archived !== false) {
+          throw new BadRequestException(
+            'Unarchive the wallet before changing its opening balance',
+          );
+        }
+        await this.setOpeningBalance(tx, {
+          ...wallet,
+          startsAt: wallet.startsAt,
+          amount: new Prisma.Decimal(dto.openingBalance),
+        });
+      }
+
+      if (dto.archived === true && !wallet.archivedAt) {
+        if (wallet.isMain) {
+          throw new BadRequestException('The main wallet cannot be archived');
+        }
+        const totals = await tx.transaction.groupBy({
+          by: ['type'],
+          where: walletRowsWhere(wallet),
+          orderBy: { type: 'asc' },
+          _sum: { amount: true },
+        });
+        if (!netOfTypeTotals(totals).isZero()) {
+          throw new BadRequestException(
+            'Only a wallet with a zero balance can be archived. Transfer its money to another wallet first',
+          );
+        }
+      }
+
+      let isDefault = wallet.isDefault;
+      if (dto.isDefault === true) {
+        if (archived) {
+          throw new BadRequestException(
+            'An archived wallet cannot be the default',
+          );
+        }
+        isDefault = true;
+      } else if (dto.isDefault === false && wallet.isDefault) {
+        if (wallet.isMain) {
+          throw new BadRequestException(
+            'Make another wallet the default instead',
+          );
+        }
+        isDefault = false;
+      }
+      // An archived wallet is hidden from forms, so it can't stay the default either.
+      if (archived && !wallet.isMain) isDefault = false;
+
+      if (isDefault && !wallet.isDefault) {
+        await tx.bookWallet.updateMany({
+          where: { bookId: wallet.bookId, isDefault: true },
+          data: { isDefault: false },
+        });
+      } else if (!isDefault && wallet.isDefault) {
+        await tx.bookWallet.updateMany({
+          where: { bookId: wallet.bookId, isMain: true },
+          data: { isDefault: true },
+        });
+      }
+
+      await tx.bookWallet.update({
+        where: { id },
+        data: {
+          isDefault,
+          sortOrder: dto.sortOrder,
+          archivedAt:
+            dto.archived === undefined
+              ? undefined
+              : dto.archived
+                ? (wallet.archivedAt ?? new Date())
+                : null,
+        },
+      });
+    });
+
+    return this.findOne(userId, id);
+  }
+
+  /** Creates, changes or removes a non-main wallet's opening row, then updates the book. */
+  private async setOpeningBalance(
+    tx: Prisma.TransactionClient,
+    wallet: {
+      id: string;
+      bookId: string;
+      paymentMethodId: string;
+      startsAt: Date;
+      openingTransactionId: string | null;
+      amount: Prisma.Decimal;
+    },
+  ) {
+    if (wallet.openingTransactionId && wallet.amount.isZero()) {
+      await tx.bookWallet.update({
+        where: { id: wallet.id },
+        data: { openingTransactionId: null },
+      });
+      await tx.transaction.delete({
+        where: { id: wallet.openingTransactionId },
+      });
+    } else if (wallet.openingTransactionId) {
+      await tx.transaction.update({
+        where: { id: wallet.openingTransactionId },
+        data: { amount: wallet.amount },
+      });
+    } else if (wallet.amount.gt(0)) {
+      const opening = await tx.transaction.create({
+        data: {
+          bookId: wallet.bookId,
+          type: TransactionType.OPENING_BALANCE,
+          amount: wallet.amount,
+          date: wallet.startsAt,
+          paymentMethodId: wallet.paymentMethodId,
+        },
+        select: { id: true },
+      });
+      await tx.bookWallet.update({
+        where: { id: wallet.id },
+        data: { openingTransactionId: opening.id },
+      });
+    } else {
+      return;
+    }
+    await this.balance.updateBookBalance(tx, wallet.bookId);
+  }
+
   private typeTotals(where: Prisma.TransactionWhereInput) {
     return this.prisma.transaction.groupBy({
       by: ['type'],
@@ -253,6 +410,19 @@ export class WalletService {
     });
     if (!book) throw new NotFoundException(`Book ${bookId} not found`);
   }
+}
+
+/** The rows of a non-main wallet: its method, from the moment it started. */
+function walletRowsWhere(wallet: {
+  bookId: string;
+  paymentMethodId: string;
+  startsAt: Date | null;
+}): Prisma.TransactionWhereInput {
+  return {
+    bookId: wallet.bookId,
+    paymentMethodId: wallet.paymentMethodId,
+    date: { gte: wallet.startsAt ?? undefined },
+  };
 }
 
 function countRows(totals: readonly { _count?: { _all?: number } }[]) {
