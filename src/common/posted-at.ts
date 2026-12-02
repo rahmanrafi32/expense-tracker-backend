@@ -9,7 +9,7 @@ const DAY_MS = 24 * HOUR_MS;
 export const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** A full timestamp with a time zone (`Z` or `±hh:mm`); a bare date is not a moment. */
-const TIMESTAMP =
+export const TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**

@@ -22,6 +22,7 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { CronModule } from './cron/cron.module';
 import { AllocationModule } from './allocation/allocation.module';
 import { WalletModule } from './wallet/wallet.module';
+import { TransferModule } from './transfer/transfer.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -49,6 +50,7 @@ import { HealthController } from './health/health.controller';
     CronModule,
     AllocationModule,
     WalletModule,
+    TransferModule,
   ],
   controllers: [HealthController],
   providers: [],
