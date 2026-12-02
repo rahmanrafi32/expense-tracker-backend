@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
+import { postedAtFor } from '../common/posted-at';
 import {
   CreateLoanDto,
   LoanPaymentDto,
@@ -59,11 +60,18 @@ export class LoansService {
     return date;
   }
 
-  private actualDate(value: string) {
-    const date = this.date(value);
-    if (value > dayjs().format('YYYY-MM-DD'))
+  /**
+   * A payment's calendar date and the moment its cash row is posted. With `postedAt` the device
+   * decides both "today" and the time; without it (older apps) the cash posts at the date's UTC
+   * midnight and "today" is the server's date, as before.
+   */
+  private payment(dto: LoanPaymentDto) {
+    const date = this.date(dto.date);
+    if (dto.postedAt !== undefined)
+      return { date, postedAt: postedAtFor(dto.date, dto.postedAt) };
+    if (dto.date > dayjs().format('YYYY-MM-DD'))
       throw new BadRequestException('Actual payments cannot be future dated');
-    return date;
+    return { date, postedAt: date };
   }
 
   private async book(
@@ -106,13 +114,13 @@ export class LoansService {
     userId: string,
     loan: Loan,
     dto: LoanPaymentDto,
+    payment: { date: Date; postedAt: Date },
     incoming: boolean,
   ) {
     const amount = new Prisma.Decimal(dto.amount);
     if (amount.lte(0))
       throw new BadRequestException('Amount must be greater than zero');
-    const date = this.actualDate(dto.date);
-    if (date < loan.date)
+    if (payment.date < loan.date)
       throw new BadRequestException('Payment cannot precede the loan date');
     const method = await tx.paymentMethod.findFirst({
       where: {
@@ -127,7 +135,7 @@ export class LoansService {
         loanId: loan.id,
         type: incoming ? 'INCOME' : 'EXPENSE',
         amount,
-        date,
+        date: payment.postedAt,
         paymentMethodId: method.id,
         remark: dto.notes ?? `Loan: ${loan.personName}`,
       },
@@ -144,7 +152,8 @@ export class LoansService {
   }
 
   async create(userId: string, dto: CreateLoanDto) {
-    const date = this.actualDate(dto.date);
+    const payment = this.payment(dto);
+    const date = payment.date;
     const expectedPayoffDate = this.date(dto.expectedPayoffDate);
     if (expectedPayoffDate < date)
       throw new BadRequestException(
@@ -171,6 +180,7 @@ export class LoansService {
         userId,
         loan,
         dto,
+        payment,
         loan.direction === LoanDirection.BORROWED,
       );
       return loanProgress({ ...loan, repayments: [] });
@@ -255,6 +265,7 @@ export class LoansService {
   }
 
   async repay(userId: string, id: string, dto: LoanPaymentDto) {
+    const payment = this.payment(dto);
     return this.prisma.$transaction(async (tx) => {
       const loan = await this.loan(tx, userId, id, true);
       const amount = new Prisma.Decimal(dto.amount);
@@ -267,13 +278,14 @@ export class LoansService {
         userId,
         loan,
         dto,
+        payment,
         loan.direction === LoanDirection.LENT,
       );
       await tx.loanRepayment.create({
         data: {
           loanId: id,
           amount,
-          date: transaction.date,
+          date: payment.date,
           transactionId: transaction.id,
           notes: dto.notes,
         },

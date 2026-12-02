@@ -166,6 +166,49 @@ describe('DpsService', () => {
     ).rejects.toThrow('future');
   });
 
+  it('posts installments and payouts at the device’s postedAt', async () => {
+    const postedAt = '2026-11-16T05:30:00.000Z';
+    const paid = setup();
+    await paid.service.payInstallment('user', 'dps', { ...payment, postedAt });
+    expect(firstData(paid.tx.transaction.create)).toMatchObject({
+      date: new Date(postedAt),
+    });
+    expect(firstData(paid.tx.dpsInstallment.create)).toMatchObject({
+      date: new Date('2026-11-16T00:00:00.000Z'),
+    });
+
+    const closed = setup();
+    await closed.service.close('user', 'dps', {
+      ...payment,
+      postedAt,
+      amount: '9000.00',
+      kind: DpsStatus.ENCASHED,
+    });
+    expect(firstData(closed.tx.transaction.create)).toMatchObject({
+      date: new Date(postedAt),
+    });
+    expect(firstData(closed.tx.dps.update)).toMatchObject({
+      closedDate: new Date('2026-11-16T00:00:00.000Z'),
+    });
+  });
+
+  it('rejects a future or mismatched postedAt', async () => {
+    await expect(
+      setup().service.payInstallment('user', 'dps', {
+        ...payment,
+        postedAt: '2026-11-16T07:00:00.000Z',
+      }),
+    ).rejects.toThrow('future');
+    await expect(
+      setup().service.close('user', 'dps', {
+        ...payment,
+        postedAt: '2026-11-12T06:00:00.000Z',
+        amount: '9000.00',
+        kind: DpsStatus.ENCASHED,
+      }),
+    ).rejects.toThrow('payment date');
+  });
+
   it('reverses only the latest installment and restores its allocation', async () => {
     const dps = { ...original, installments: [installment(1), installment(2)] };
     await expect(

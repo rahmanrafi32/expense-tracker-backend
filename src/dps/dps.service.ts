@@ -7,10 +7,12 @@ import { Dps, DpsStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
+import { postedAtFor } from '../common/posted-at';
 import {
   CloseDpsDto,
   CreateDpsDto,
   DpsInstallmentDto,
+  DpsPaymentDto,
   DpsQueryDto,
   UpdateDpsDto,
 } from './dto/dps.dto';
@@ -47,11 +49,18 @@ export class DpsService {
     return date;
   }
 
-  private actualDate(value: string) {
-    const date = this.date(value);
-    if (value > dpsToday())
+  /**
+   * A payment's calendar date and the moment its cash row is posted. With `postedAt` the device
+   * decides both "today" and the time; without it (older apps) "today" and the time come from
+   * the app time zone, as before.
+   */
+  private payment(dto: DpsPaymentDto) {
+    const date = this.date(dto.date);
+    if (dto.postedAt !== undefined)
+      return { date, postedAt: postedAtFor(dto.date, dto.postedAt) };
+    if (dto.date > dpsToday())
       throw new BadRequestException('Actual payments cannot be future dated');
-    return date;
+    return { date, postedAt: postingTime(dto.date) };
   }
 
   private positive(value: string, field = 'Amount') {
@@ -308,7 +317,7 @@ export class DpsService {
     // A zero fine is no fine.
     const fine = new Prisma.Decimal(dto.fineAmount ?? 0);
     const fineAmount = fine.isZero() ? null : fine;
-    const date = this.actualDate(dto.date);
+    const { date, postedAt } = this.payment(dto);
     return this.prisma.$transaction(async (tx) => {
       const dps = await this.dps(tx, userId, id, true);
       this.assertActive(dps);
@@ -323,7 +332,7 @@ export class DpsService {
           dpsId: dps.id,
           type: 'EXPENSE',
           amount: total,
-          date: postingTime(dto.date),
+          date: postedAt,
           paymentMethodId: method.id,
           remark: this.remark(
             `DPS installment ${installmentNo}/${dps.tenureMonths} · ${dps.bankName}`,
@@ -374,7 +383,7 @@ export class DpsService {
 
   async close(userId: string, id: string, dto: CloseDpsDto) {
     const amount = this.positive(dto.amount, 'Payout amount');
-    const date = this.actualDate(dto.date);
+    const { date, postedAt } = this.payment(dto);
     return this.prisma.$transaction(async (tx) => {
       const dps = await this.dps(tx, userId, id, true);
       this.assertActive(dps);
@@ -395,7 +404,7 @@ export class DpsService {
           dpsId: dps.id,
           type: 'INCOME',
           amount,
-          date: postingTime(dto.date),
+          date: postedAt,
           paymentMethodId: method.id,
           remark: this.remark(
             `DPS ${dto.kind === DpsStatus.MATURED ? 'maturity' : 'encashment'} · ${dps.bankName}`,

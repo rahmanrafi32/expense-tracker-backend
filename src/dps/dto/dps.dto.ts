@@ -14,6 +14,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { DpsStatus } from '@prisma/client';
+import { IsPostedAt } from '../../common/posted-at';
 
 const MONEY = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -116,6 +117,9 @@ export class DpsPaymentDto {
   @ApiProperty({ example: '2026-11-16' })
   @Matches(DATE)
   date: string;
+
+  @IsPostedAt()
+  postedAt?: string;
 
   @ApiProperty()
   @IsUUID()

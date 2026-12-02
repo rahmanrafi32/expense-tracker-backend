@@ -165,6 +165,65 @@ describe('LoansService', () => {
     },
   );
 
+  it('posts the cash at the device’s postedAt and keeps the calendar date on the repayment', async () => {
+    const { service, tx } = setup();
+    await service.repay('user', 'loan', {
+      ...payment,
+      postedAt: '2026-11-16T11:00:00.000Z',
+    });
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        date: new Date('2026-11-16T11:00:00.000Z'),
+      }) as unknown,
+    });
+    expect(tx.loanRepayment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        date: new Date('2026-11-16T00:00:00.000Z'),
+      }) as unknown,
+    });
+  });
+
+  it('lets postedAt decide today, so a device already on tomorrow is not future dated', async () => {
+    // 1:00 AM on Nov 17 in Auckland (UTC+13); the server is still on Nov 16.
+    const { service, tx } = setup();
+    await service.repay('user', 'loan', {
+      ...payment,
+      date: '2026-11-17',
+      postedAt: '2026-11-16T12:00:00.000Z',
+    });
+    expect(tx.loanRepayment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        date: new Date('2026-11-17T00:00:00.000Z'),
+      }) as unknown,
+    });
+  });
+
+  it('rejects a postedAt off the payment date before posting cash', async () => {
+    const { service, tx } = setup();
+    await expect(
+      service.create('user', {
+        ...payment,
+        postedAt: '2026-11-10T12:00:00.000Z',
+        amount: '100.10',
+        direction: LoanDirection.LENT,
+        bookId: 'book',
+        personName: 'Alex',
+        expectedPayoffDate: '2026-12-01',
+      }),
+    ).rejects.toThrow('payment date');
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+  });
+
+  it('posts at UTC midnight when an older app sends no postedAt', async () => {
+    const { service, tx } = setup();
+    await service.repay('user', 'loan', payment);
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        date: new Date('2026-11-16T00:00:00.000Z'),
+      }) as unknown,
+    });
+  });
+
   it.each(['0', '-1', '100.11'])(
     'rejects invalid repayment %s before posting cash',
     async (amount) => {

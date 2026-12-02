@@ -13,6 +13,7 @@ import {
   Max,
 } from 'class-validator';
 import { LoanDirection } from '@prisma/client';
+import { IsPostedAt } from '../../common/posted-at';
 
 export class LoanPaymentDto {
   @ApiProperty({ example: '100.00' })
@@ -22,6 +23,9 @@ export class LoanPaymentDto {
   @ApiProperty({ example: '2026-11-16' })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   date: string;
+
+  @IsPostedAt()
+  postedAt?: string;
 
   @ApiProperty()
   @IsUUID()
