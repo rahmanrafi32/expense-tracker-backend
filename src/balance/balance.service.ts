@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
-import { Prisma, TransactionType } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import dayjs from 'dayjs';
+import { isMoneyIn } from '../utils/transaction-sign';
 
 @Injectable()
 export class BalanceService {
@@ -27,6 +28,10 @@ export class BalanceService {
     });
   }
 
+  /**
+   * The book's cash position from every row. Transfers and opening balances move cash like
+   * income and expenses do, so they count here even though they are never income or spending.
+   */
   async getBookBalanceWithTx(
     tx: Prisma.TransactionClient,
     bookId: string,
@@ -43,13 +48,15 @@ export class BalanceService {
       },
     });
 
-    const totalCashIn = transactions
-      .filter((t) => t.type === TransactionType.INCOME)
-      .reduce((sum, t) => sum.plus(t.amount), new Prisma.Decimal(0));
-
-    const totalCashOut = transactions
-      .filter((t) => t.type === TransactionType.EXPENSE)
-      .reduce((sum, t) => sum.plus(t.amount), new Prisma.Decimal(0));
+    let totalCashIn = new Prisma.Decimal(0);
+    let totalCashOut = new Prisma.Decimal(0);
+    for (const transaction of transactions) {
+      if (isMoneyIn(transaction.type)) {
+        totalCashIn = totalCashIn.plus(transaction.amount);
+      } else {
+        totalCashOut = totalCashOut.plus(transaction.amount);
+      }
+    }
 
     const balance = totalCashIn.minus(totalCashOut);
 

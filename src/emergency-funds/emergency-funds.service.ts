@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { EmergencyFundType, Prisma, TransactionType } from '@prisma/client';
 
+import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import {
   CreateEmergencyFundsDto,
@@ -14,7 +15,10 @@ import dayjs from 'dayjs';
 
 @Injectable()
 export class EmergencyService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly balance: BalanceService,
+  ) {}
 
   async create(userId: string, dto: CreateEmergencyFundsDto) {
     return this.prisma.$transaction(async (tx) => {
@@ -158,7 +162,7 @@ export class EmergencyService {
         },
       });
 
-      await this.updateBookBalance(tx, dto.bookId);
+      await this.balance.updateBookBalance(tx, dto.bookId);
 
       return this.serializeEntry(entry);
     });
@@ -350,62 +354,12 @@ export class EmergencyService {
         },
       });
 
-      await this.updateBookBalance(tx, entry.bookId);
+      await this.balance.updateBookBalance(tx, entry.bookId);
 
       return {
         deleted: true,
       };
     });
-  }
-
-  private async updateBookBalance(
-    tx: Prisma.TransactionClient,
-    bookId: string,
-  ): Promise<void> {
-    const { balance } = await this.getBookBalanceWithTx(tx, bookId);
-
-    await tx.book.update({
-      where: {
-        id: bookId,
-      },
-      data: {
-        bookTotalAmount: balance,
-        updatedAt: dayjs().toDate(),
-      },
-    });
-  }
-
-  private async getBookBalanceWithTx(
-    tx: Prisma.TransactionClient,
-    bookId: string,
-  ): Promise<{
-    balance: Prisma.Decimal;
-  }> {
-    const transactions = await tx.transaction.findMany({
-      where: {
-        bookId,
-      },
-      select: {
-        amount: true,
-        type: true,
-      },
-    });
-
-    let totalCashIn = new Prisma.Decimal(0);
-
-    let totalCashOut = new Prisma.Decimal(0);
-
-    for (const transaction of transactions) {
-      if (transaction.type === 'INCOME') {
-        totalCashIn = totalCashIn.add(transaction.amount);
-      } else if (transaction.type === 'EXPENSE') {
-        totalCashOut = totalCashOut.add(transaction.amount);
-      }
-    }
-
-    return {
-      balance: totalCashIn.minus(totalCashOut),
-    };
   }
 
   private serializeEntry(entry: {
