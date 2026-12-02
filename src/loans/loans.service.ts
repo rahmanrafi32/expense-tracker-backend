@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
+import { appToday, postingTime } from '../utils/date';
 import {
   CreateLoanDto,
   LoanPaymentDto,
@@ -61,7 +62,7 @@ export class LoansService {
 
   private actualDate(value: string) {
     const date = this.date(value);
-    if (value > dayjs().format('YYYY-MM-DD'))
+    if (value > appToday())
       throw new BadRequestException('Actual payments cannot be future dated');
     return date;
   }
@@ -111,8 +112,7 @@ export class LoansService {
     const amount = new Prisma.Decimal(dto.amount);
     if (amount.lte(0))
       throw new BadRequestException('Amount must be greater than zero');
-    const date = this.actualDate(dto.date);
-    if (date < loan.date)
+    if (this.actualDate(dto.date) < loan.date)
       throw new BadRequestException('Payment cannot precede the loan date');
     const method = await tx.paymentMethod.findFirst({
       where: {
@@ -127,7 +127,9 @@ export class LoansService {
         loanId: loan.id,
         type: incoming ? 'INCOME' : 'EXPENSE',
         amount,
-        date,
+        // The loan and its repayments keep calendar dates; the cash row needs a moment so a
+        // payment made today lands after a wallet added earlier today.
+        date: postingTime(dto.date),
         paymentMethodId: method.id,
         remark: dto.notes ?? `Loan: ${loan.personName}`,
       },
@@ -273,7 +275,7 @@ export class LoansService {
         data: {
           loanId: id,
           amount,
-          date: transaction.date,
+          date: this.date(dto.date),
           transactionId: transaction.id,
           notes: dto.notes,
         },
