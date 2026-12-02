@@ -3,6 +3,12 @@ import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import dayjs from 'dayjs';
 import { MonthlyInsightDto, YearlyInsightDto } from './dto/insights.dto';
+import { netOfTypeTotals, typeTotal } from '../utils/transaction-sign';
+
+/** A response amount: rounded to 2 places the way `Math.round(value * 100) / 100` did. */
+function toAmount(value: Prisma.Decimal): number {
+  return value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_CEIL).toNumber();
+}
 
 @Injectable()
 export class InsightsService {
@@ -66,59 +72,56 @@ export class InsightsService {
       }),
     ]);
 
-    const totalIncome = new Prisma.Decimal(
-      totals.find((t) => t.type === TransactionType.INCOME)?._sum.amount ?? 0,
-    ).toNumber();
-    const totalExpense = new Prisma.Decimal(
-      totals.find((t) => t.type === TransactionType.EXPENSE)?._sum.amount ?? 0,
-    ).toNumber();
-    const openingIncome = new Prisma.Decimal(
-      openingTotals.find((t) => t.type === TransactionType.INCOME)?._sum
-        .amount ?? 0,
-    ).toNumber();
-    const openingExpense = new Prisma.Decimal(
-      openingTotals.find((t) => t.type === TransactionType.EXPENSE)?._sum
-        .amount ?? 0,
-    ).toNumber();
-    const openingBalance = openingIncome - openingExpense;
-    const loanCashIn = new Prisma.Decimal(
-      loanTotals.find((t) => t.type === TransactionType.INCOME)?._sum.amount ??
-        0,
-    ).toNumber();
-    const loanCashOut = new Prisma.Decimal(
-      loanTotals.find((t) => t.type === TransactionType.EXPENSE)?._sum.amount ??
-        0,
-    ).toNumber();
+    const totalIncome = typeTotal(totals, TransactionType.INCOME);
+    const totalExpense = typeTotal(totals, TransactionType.EXPENSE);
+    // Transfers and wallet opening balances move the book's cash but are never income or
+    // spending, so they count in the balances below and nowhere else.
+    const transferCashIn = typeTotal(totals, TransactionType.TRANSFER_IN);
+    const transferCashOut = typeTotal(totals, TransactionType.TRANSFER_OUT);
+    const walletOpeningCashIn = typeTotal(
+      totals,
+      TransactionType.OPENING_BALANCE,
+    );
+    const openingBalance = netOfTypeTotals(openingTotals);
+    const loanCashIn = typeTotal(loanTotals, TransactionType.INCOME);
+    const loanCashOut = typeTotal(loanTotals, TransactionType.EXPENSE);
     // DPS installments are savings and payouts return them, so like loan cash they move the
     // balance without counting as ordinary income or spending.
-    const dpsCashIn = new Prisma.Decimal(
-      dpsTotals.find((t) => t.type === TransactionType.INCOME)?._sum.amount ??
-        0,
-    ).toNumber();
-    const dpsCashOut = new Prisma.Decimal(
-      dpsTotals.find((t) => t.type === TransactionType.EXPENSE)?._sum.amount ??
-        0,
-    ).toNumber();
-    const availableCash = openingBalance + totalIncome + loanCashIn + dpsCashIn;
-    const closingBalance =
-      availableCash - totalExpense - loanCashOut - dpsCashOut;
-    const cashShortfall = Math.max(0, -closingBalance);
-    const netSavings = totalIncome - totalExpense;
-    const savingsRate = totalIncome > 0 ? (netSavings / totalIncome) * 100 : 0;
+    const dpsCashIn = typeTotal(dpsTotals, TransactionType.INCOME);
+    const dpsCashOut = typeTotal(dpsTotals, TransactionType.EXPENSE);
+    const availableCash = openingBalance
+      .plus(totalIncome)
+      .plus(loanCashIn)
+      .plus(dpsCashIn)
+      .plus(transferCashIn)
+      .plus(walletOpeningCashIn);
+    const closingBalance = availableCash
+      .minus(totalExpense)
+      .minus(loanCashOut)
+      .minus(dpsCashOut)
+      .minus(transferCashOut);
+    const cashShortfall = Prisma.Decimal.max(0, closingBalance.negated());
+    const netSavings = totalIncome.minus(totalExpense);
+    const savingsRate = totalIncome.gt(0)
+      ? netSavings.div(totalIncome).times(100)
+      : new Prisma.Decimal(0);
 
     return {
-      totalIncome,
-      totalExpense,
-      loanCashIn,
-      loanCashOut,
-      dpsCashIn,
-      dpsCashOut,
-      netSavings,
-      savingsRate: Math.round(savingsRate * 100) / 100,
-      openingBalance: Math.round(openingBalance * 100) / 100,
-      availableCash: Math.round(availableCash * 100) / 100,
-      closingBalance: Math.round(closingBalance * 100) / 100,
-      cashShortfall: Math.round(cashShortfall * 100) / 100,
+      totalIncome: toAmount(totalIncome),
+      totalExpense: toAmount(totalExpense),
+      loanCashIn: toAmount(loanCashIn),
+      loanCashOut: toAmount(loanCashOut),
+      dpsCashIn: toAmount(dpsCashIn),
+      dpsCashOut: toAmount(dpsCashOut),
+      transferCashIn: toAmount(transferCashIn),
+      transferCashOut: toAmount(transferCashOut),
+      walletOpeningCashIn: toAmount(walletOpeningCashIn),
+      netSavings: toAmount(netSavings),
+      savingsRate: toAmount(savingsRate),
+      openingBalance: toAmount(openingBalance),
+      availableCash: toAmount(availableCash),
+      closingBalance: toAmount(closingBalance),
+      cashShortfall: toAmount(cashShortfall),
     };
   }
 
@@ -189,6 +192,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        type: { in: [TransactionType.INCOME, TransactionType.EXPENSE] },
         date: { gte: startDate, lt: endDate },
       },
       select: { type: true, amount: true, date: true },
@@ -203,11 +207,12 @@ export class InsightsService {
 
     for (const tx of transactions) {
       const monthIndex = dayjs(tx.date).month();
+      // Transfers and opening balances are neither income nor spending.
       if (tx.type === TransactionType.INCOME) {
         monthlyData[monthIndex].income += new Prisma.Decimal(
           tx.amount,
         ).toNumber();
-      } else {
+      } else if (tx.type === TransactionType.EXPENSE) {
         monthlyData[monthIndex].expense += new Prisma.Decimal(
           tx.amount,
         ).toNumber();
