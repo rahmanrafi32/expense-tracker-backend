@@ -10,6 +10,9 @@ model PaymentMethod {
   updatedAt         DateTime            @updatedAt
   reccuringExpenses ReccuringExpenses[] @relation("RecurringExpensePaymentMethod")
   emergencyFunds    EmergencyFund[]     @relation("EmergencyFundPaymentMethod")
+  bookWallets       BookWallet[]
+  transfersOut      Transfer[]          @relation("TransferFromMethod")
+  transfersIn       Transfer[]          @relation("TransferToMethod")
 
   @@unique([name, userId])
   @@index([userId])

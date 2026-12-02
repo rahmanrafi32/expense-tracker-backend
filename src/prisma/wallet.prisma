@@ -1,0 +1,27 @@
+/// A payment method the user added to a book as a wallet (City Bank, bKash, Cash, ...).
+/// Balances are never stored; they are derived from the book's transactions.
+model BookWallet {
+  id                   String        @id @default(uuid())
+  bookId               String
+  book                 Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  paymentMethodId      String
+  paymentMethod        PaymentMethod @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
+  /// The account the book already was. It holds every row not taken by another wallet,
+  /// including all history from before wallets. One per book, enforced by the service.
+  isMain               Boolean       @default(false)
+  /// Pre-selected in forms for this book. At most one per book, enforced by the service.
+  isDefault            Boolean       @default(false)
+  sortOrder            Int           @default(0)
+  /// When a non-main wallet started. Rows with its method dated before this belong to the
+  /// main wallet. Null for the main wallet.
+  startsAt             DateTime?
+  /// The OPENING_BALANCE row recording money this wallet brought into the book.
+  openingTransactionId String?       @unique
+  openingTransaction   Transaction?  @relation("WalletOpening", fields: [openingTransactionId], references: [id], onDelete: SetNull)
+  archivedAt           DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@unique([bookId, paymentMethodId])
+  @@index([bookId])
+}

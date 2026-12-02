@@ -14,6 +14,7 @@ model User {
   categories          Category[]
   paymentMethods      PaymentMethod[]
   notifications       NotificationLog[]
+  transfers           Transfer[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 }

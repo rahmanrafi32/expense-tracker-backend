@@ -18,6 +18,9 @@ model Book {
   emergencyEntries        EmergencyFund[]
   sinkingFunds            SinkingFund[]
   allocationBatches       AllocationBatch[]
+  wallets                 BookWallet[]
+  transfersOut            Transfer[]          @relation("TransferFromBook")
+  transfersIn             Transfer[]          @relation("TransferToBook")
 }
 
 enum BookType {

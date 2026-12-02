@@ -29,15 +29,28 @@ model Transaction {
   dps            Dps?            @relation(fields: [dpsId], references: [id], onDelete: Cascade)
   dpsInstallment DpsInstallment?
 
+  /// Set on the TRANSFER_OUT and TRANSFER_IN legs of a transfer.
+  transferId     String?
+  transfer       Transfer?   @relation("TransferLegs", fields: [transferId], references: [id], onDelete: Cascade)
+  transferFeeFor Transfer?   @relation("TransferFee")
+  walletOpening  BookWallet? @relation("WalletOpening")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([bookId, date, createdAt, id])
   @@index([loanId])
   @@index([dpsId])
+  @@index([transferId])
 }
 
+/// INCOME and EXPENSE are ordinary cash flow. The other types move the balance but are never
+/// income or spending: transfers between the user's own wallets, and the money a new wallet
+/// brings into its book.
 enum TransactionType {
   INCOME
   EXPENSE
+  TRANSFER_IN
+  TRANSFER_OUT
+  OPENING_BALANCE
 }
