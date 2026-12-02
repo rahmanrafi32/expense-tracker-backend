@@ -127,7 +127,7 @@ describe('AllocationService sinking fund cycles', () => {
     const batchAmount = new Prisma.Decimal('72000.00');
     const batchUpdate = jest.fn().mockResolvedValue({});
     const depositCreate = jest.fn().mockResolvedValue({});
-    const reserveCreate = jest.fn().mockResolvedValue({});
+    const reserveCreate = jest.fn().mockResolvedValue({ id: 'reserve' });
     const fundUpdate = jest.fn().mockResolvedValue({});
 
     const tx = {
@@ -182,6 +182,12 @@ describe('AllocationService sinking fund cycles', () => {
       }),
     });
     expect(depositCreate).toHaveBeenCalledTimes(1);
+    // The deposit records the allocation that made it, so it can be undone exactly.
+    expect(depositCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        reserveAllocationId: 'reserve',
+      }) as unknown,
+    });
     expect(batchUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {

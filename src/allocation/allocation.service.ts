@@ -385,7 +385,7 @@ export class AllocationService {
           continue;
         }
 
-        await tx.reserveAllocation.create({
+        const reserve = await tx.reserveAllocation.create({
           data: {
             batchId: batch.id,
             type: 'GOAL',
@@ -401,6 +401,7 @@ export class AllocationService {
             amount: allocationAmount,
             date: allocationDate,
             note: 'Automatic allocation',
+            reserveAllocationId: reserve.id,
           },
         });
 
@@ -587,7 +588,7 @@ export class AllocationService {
           amountToAllocate,
         );
 
-        await tx.reserveAllocation.create({
+        const reserve = await tx.reserveAllocation.create({
           data: {
             batchId: batch.id,
             type: 'SINKING_FUND',
@@ -602,6 +603,7 @@ export class AllocationService {
             amount: contribution,
             date: allocationDate,
             note: 'Automatic allocation',
+            reserveAllocationId: reserve.id,
           },
         });
         await tx.allocationBatch.update({

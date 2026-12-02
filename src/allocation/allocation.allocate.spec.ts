@@ -102,3 +102,35 @@ describe('Allocating to emergency-fund debt', () => {
     expect(tx.transaction.delete).not.toHaveBeenCalled();
   });
 });
+
+describe('Goal deposits made by an allocation', () => {
+  it('record the allocation that made them', async () => {
+    const { tx, allocate } = setup();
+    tx.emergencyFund.groupBy.mockResolvedValue([]);
+    tx.allocationBatch.findUniqueOrThrow.mockResolvedValue({
+      unallocatedAmount: decimal('2000'),
+    });
+    tx.goal.findMany.mockResolvedValue([
+      {
+        id: 'bike',
+        name: 'Bike',
+        targetAmount: decimal('5000'),
+        savedAmount: decimal('0'),
+      },
+    ]);
+    tx.reserveAllocation.create.mockResolvedValue({ id: 'reserve' });
+    const goalDeposit = { create: jest.fn().mockResolvedValue({}) };
+    const goal = { ...tx.goal, update: jest.fn().mockResolvedValue({}) };
+    Object.assign(tx, { goalDeposit, goal });
+
+    await allocate({ paymentMethodId: 'ucb-wallet' });
+
+    expect(goalDeposit.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        goalId: 'bike',
+        amount: decimal('2000'),
+        reserveAllocationId: 'reserve',
+      }) as unknown,
+    });
+  });
+});

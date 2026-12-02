@@ -40,6 +40,10 @@ model ReserveAllocation {
 
   note String?
 
+  /// The deposit this allocation made in its goal or sinking fund.
+  goalDeposit        GoalDeposit?
+  sinkingFundDeposit SinkingFundDeposit?
+
   createdAt DateTime @default(now())
 
   @@index([batchId])

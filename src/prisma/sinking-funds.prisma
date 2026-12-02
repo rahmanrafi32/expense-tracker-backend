@@ -23,14 +23,18 @@ model SinkingFund {
 }
 
 model SinkingFundDeposit {
-  id            String      @id @default(uuid())
-  sinkingFundId String
-  sinkingFund   SinkingFund @relation(fields: [sinkingFundId], references: [id], onDelete: Cascade)
-  amount        Decimal     @db.Decimal(14, 2)
-  note          String?
-  date          DateTime    @default(now())
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  id                  String             @id @default(uuid())
+  sinkingFundId       String
+  sinkingFund         SinkingFund        @relation(fields: [sinkingFundId], references: [id], onDelete: Cascade)
+  amount              Decimal            @db.Decimal(14, 2)
+  /// The automatic allocation that made this deposit, so deleting its source (a transfer) can
+  /// remove exactly this deposit. Null for deposits made by hand or before the link existed.
+  reserveAllocationId String?            @unique
+  reserveAllocation   ReserveAllocation? @relation(fields: [reserveAllocationId], references: [id], onDelete: SetNull)
+  note                String?
+  date                DateTime           @default(now())
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   @@index([sinkingFundId])
 }
