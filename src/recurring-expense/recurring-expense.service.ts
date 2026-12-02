@@ -19,6 +19,7 @@ import { EXPENSE_FREQUENCY_MONTHS } from './constants/expense-frequency.constant
 import { type RecurringExpenseDisplayInput } from './types/recurring-expense-display.type';
 import { AllocationService } from '../allocation/allocation.service';
 import { getRemainingDuration } from '../utils/date-duration';
+import { assertWalletTakesRow } from '../wallet/wallet-guard';
 import { localCalendarDay } from '../utils/date';
 
 @Injectable()
@@ -426,6 +427,12 @@ export class RecurringExpenseService {
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const paymentDate = dayjs();
+      if (expense.paymentMethodId)
+        await assertWalletTakesRow(tx, {
+          bookId: expense.bookId,
+          paymentMethodId: expense.paymentMethodId,
+          date: paymentDate.toDate(),
+        });
       const updated = await tx.reccuringExpenses.update({
         where: { id },
         data: {

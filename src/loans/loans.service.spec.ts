@@ -242,7 +242,7 @@ describe('LoansService', () => {
         where: expect.objectContaining({
           bookId: 'book',
           paymentMethodId: 'method',
-          startsAt: { gt: new Date('2026-11-16T11:00:00.000Z') },
+          isMain: false,
         }) as unknown,
       }),
     );

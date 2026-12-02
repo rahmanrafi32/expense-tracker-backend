@@ -7,7 +7,7 @@ import { EmergencyFundType, Prisma, TransactionType } from '@prisma/client';
 
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
-import { assertWalletExistedOn } from '../wallet/wallet-dates';
+import { assertWalletTakesRow } from '../wallet/wallet-guard';
 import {
   CreateEmergencyFundsDto,
   EmergencyEntryType,
@@ -117,7 +117,7 @@ export class EmergencyService {
 
       const entryDate = dto.date ? dayjs(dto.date).toDate() : dayjs().toDate();
 
-      await assertWalletExistedOn(tx, {
+      await assertWalletTakesRow(tx, {
         bookId: dto.bookId,
         paymentMethodId: paymentMethod.id,
         date: entryDate,

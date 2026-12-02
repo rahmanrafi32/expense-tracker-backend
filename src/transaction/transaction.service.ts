@@ -7,7 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
-import { assertWalletExistedOn } from '../wallet/wallet-dates';
+import { assertWalletTakesRow } from '../wallet/wallet-guard';
 import {
   mainWalletRowsWhere,
   walletOfRow,
@@ -154,7 +154,7 @@ export class TransactionService {
     try {
       const newTransaction = await this.prisma.$transaction(
         async (tx: Prisma.TransactionClient) => {
-          await assertWalletExistedOn(tx, {
+          await assertWalletTakesRow(tx, {
             bookId: createTransactionDto.bookId,
             paymentMethodId: paymentMethod.id,
             date,
@@ -652,7 +652,7 @@ export class TransactionService {
     const updatedTransaction = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
         if (movesInTime && paymentMethodId) {
-          await assertWalletExistedOn(
+          await assertWalletTakesRow(
             tx,
             {
               bookId: existingTransaction.bookId,

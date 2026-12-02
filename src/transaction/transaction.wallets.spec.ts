@@ -264,7 +264,7 @@ describe('Rows dated before their wallet started', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           paymentMethodId: 'bkash',
-          startsAt: { gt: new Date('2026-12-02T04:00:00.000Z') },
+          isMain: false,
         }) as unknown,
       }),
     );
@@ -279,7 +279,8 @@ describe('Rows dated before their wallet started', () => {
     expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          startsAt: { gt: stored.date },
+          paymentMethodId: 'bkash',
+          isMain: false,
         }) as unknown,
       }),
     );

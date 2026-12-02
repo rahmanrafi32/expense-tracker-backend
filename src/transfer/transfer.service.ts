@@ -9,7 +9,7 @@ import { BalanceService } from '../balance/balance.service';
 import { feesCategoryId } from '../category/fees-category';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { PrismaService } from '../database/prisma.service';
-import { assertWalletExistedOn } from '../wallet/wallet-dates';
+import { assertWalletTakesRow } from '../wallet/wallet-guard';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { TransferDetail } from './transfer.types';
 
@@ -288,7 +288,7 @@ export class TransferService {
       throw new BadRequestException(
         `${name} is archived in ${book.name}. Unarchive it first`,
       );
-    await assertWalletExistedOn(tx, {
+    await assertWalletTakesRow(tx, {
       bookId: book.id,
       paymentMethodId,
       date,

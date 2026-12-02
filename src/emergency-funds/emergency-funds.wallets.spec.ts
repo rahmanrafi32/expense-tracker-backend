@@ -48,7 +48,9 @@ describe('Emergency entries and wallets', () => {
     expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          startsAt: { gt: new Date('2026-12-02T04:00:00.000Z') },
+          bookId: 'book',
+          paymentMethodId: 'bkash',
+          isMain: false,
         }) as unknown,
       }),
     );
