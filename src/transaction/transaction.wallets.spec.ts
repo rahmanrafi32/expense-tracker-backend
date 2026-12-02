@@ -138,6 +138,19 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
     expect(query.values).not.toContain('EXPENSE');
   });
 
+  it('counts a same-book transfer as no change in the running balance', async () => {
+    const { prisma, service } = setup({ type: 'EXPENSE' });
+
+    await service.findOne('user', 'transaction');
+
+    // Book at ৳5,000; ৳2,000 City Bank → bKash. The visible outgoing row must still show ৳5,000.
+    const [[query]] = prisma.$queryRaw.mock.calls as [[Prisma.Sql]];
+    expect(query.sql).toContain(
+      'LEFT JOIN "Transfer" tr ON tr."id" = t."transferId"',
+    );
+    expect(query.sql).toContain('WHEN tr."fromBookId" = tr."toBookId" THEN 0');
+  });
+
   it.each(['TRANSFER_IN', 'TRANSFER_OUT', 'OPENING_BALANCE'])(
     'does not accept %s as a type to create or update',
     async (type) => {

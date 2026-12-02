@@ -765,18 +765,22 @@ export class TransactionService {
     >(Prisma.sql`
       WITH ledger AS (
         SELECT
-          "id",
+          t."id",
           SUM(
             CASE
-              WHEN "type"::text IN (${Prisma.join(MONEY_IN_TYPES)}) THEN "amount"
-              ELSE -"amount"
+              -- A transfer between two wallets of this book never changes its balance. The list
+              -- shows only its outgoing leg, which must not show the money as gone.
+              WHEN tr."fromBookId" = tr."toBookId" THEN 0
+              WHEN t."type"::text IN (${Prisma.join(MONEY_IN_TYPES)}) THEN t."amount"
+              ELSE -t."amount"
             END
           ) OVER (
-            ORDER BY "date" ASC, "createdAt" ASC, "id" ASC
+            ORDER BY t."date" ASC, t."createdAt" ASC, t."id" ASC
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
           ) AS "balanceAfterTransaction"
-        FROM "Transaction"
-        WHERE "bookId" = ${bookId}
+        FROM "Transaction" t
+        LEFT JOIN "Transfer" tr ON tr."id" = t."transferId"
+        WHERE t."bookId" = ${bookId}
       )
       SELECT "id", "balanceAfterTransaction"
       FROM ledger
