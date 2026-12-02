@@ -1,7 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, TransactionType } from '@prisma/client';
+import { BalanceService } from '../balance/balance.service';
+import { createWithClientId } from '../common/client-id';
 import { PrismaService } from '../database/prisma.service';
 import { netOfTypeTotals } from '../utils/transaction-sign';
+import { CreateWalletDto } from './dto/create-wallet.dto';
 import { WalletQueryDto } from './dto/wallet-query.dto';
 import { WalletList, WalletView } from './wallet.types';
 
@@ -24,7 +32,144 @@ type WalletRecord = Prisma.BookWalletGetPayload<{
 
 @Injectable()
 export class WalletService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly balance: BalanceService,
+  ) {}
+
+  /**
+   * Adds a payment method to a book as a wallet. The book's first wallet becomes its main
+   * wallet: it is the account the book already was, so it keeps all history and takes no
+   * opening balance. A later wallet starts now, and the money already in it is recorded as one
+   * OPENING_BALANCE row. Retrying with the same client `id` returns the wallet already created.
+   */
+  async create(userId: string, dto: CreateWalletDto): Promise<WalletView> {
+    return createWithClientId(
+      dto.id,
+      {
+        owned: (id) => this.findOneOrNull(userId, id),
+        exists: async (id) =>
+          (await this.prisma.bookWallet.count({ where: { id } })) > 0,
+      },
+      () => this.insert(userId, dto),
+    );
+  }
+
+  /** One wallet with its balance, as `GET /wallets` lists it. */
+  async findOne(userId: string, id: string): Promise<WalletView> {
+    const view = await this.findOneOrNull(userId, id);
+    if (!view) throw new NotFoundException(`Wallet ${id} not found`);
+    return view;
+  }
+
+  private async findOneOrNull(
+    userId: string,
+    id: string,
+  ): Promise<WalletView | null> {
+    const wallet = await this.prisma.bookWallet.findFirst({
+      where: { id, book: { userId } },
+      select: { bookId: true },
+    });
+    if (!wallet) return null;
+
+    const { wallets } = await this.findAll(userId, {
+      bookId: wallet.bookId,
+      includeArchived: true,
+    });
+    return wallets.find((view) => view.id === id) ?? null;
+  }
+
+  private async insert(userId: string, dto: CreateWalletDto) {
+    const openingBalance = new Prisma.Decimal(dto.openingBalance ?? 0);
+
+    const paymentMethod = await this.prisma.paymentMethod.findFirst({
+      where: {
+        id: dto.paymentMethodId,
+        OR: [{ userId }, { userId: null, isDefault: true }],
+      },
+      select: { id: true },
+    });
+    if (!paymentMethod) {
+      throw new NotFoundException(
+        `Payment method ${dto.paymentMethodId} not found`,
+      );
+    }
+
+    const walletId = await this.prisma.$transaction(async (tx) => {
+      // Locking the book makes "is this the first wallet?" and the duplicate check safe
+      // against two wallets being added at once.
+      const books = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Book"
+        WHERE id = ${dto.bookId} AND "userId" = ${userId}
+        FOR UPDATE
+      `;
+      if (books.length === 0) {
+        throw new NotFoundException(`Book ${dto.bookId} not found`);
+      }
+
+      const existing = await tx.bookWallet.findMany({
+        where: { bookId: dto.bookId },
+        select: { paymentMethodId: true, sortOrder: true },
+      });
+      if (
+        existing.some((wallet) => wallet.paymentMethodId === paymentMethod.id)
+      ) {
+        throw new ConflictException(
+          'This payment method is already a wallet in this book',
+        );
+      }
+
+      const isMain = existing.length === 0;
+      if (isMain && !openingBalance.isZero()) {
+        throw new BadRequestException(
+          "The first wallet is the book's own account: its balance is the book balance, so it takes no opening balance",
+        );
+      }
+
+      const startsAt = isMain ? null : new Date();
+      const isDefault = isMain || dto.isDefault === true;
+      if (isDefault && !isMain) {
+        await tx.bookWallet.updateMany({
+          where: { bookId: dto.bookId, isDefault: true },
+          data: { isDefault: false },
+        });
+      }
+
+      const opening =
+        startsAt && openingBalance.gt(0)
+          ? await tx.transaction.create({
+              data: {
+                bookId: dto.bookId,
+                type: TransactionType.OPENING_BALANCE,
+                amount: openingBalance,
+                date: startsAt,
+                paymentMethodId: paymentMethod.id,
+              },
+              select: { id: true },
+            })
+          : null;
+
+      const wallet = await tx.bookWallet.create({
+        data: {
+          id: dto.id,
+          bookId: dto.bookId,
+          paymentMethodId: paymentMethod.id,
+          isMain,
+          isDefault,
+          sortOrder:
+            Math.max(-1, ...existing.map((other) => other.sortOrder)) + 1,
+          startsAt,
+          openingTransactionId: opening?.id,
+        },
+        select: { id: true },
+      });
+
+      if (opening) await this.balance.updateBookBalance(tx, dto.bookId);
+      return wallet.id;
+    });
+
+    return this.findOne(userId, walletId);
+  }
 
   /**
    * The book's wallets with their balances. A row belongs to a non-main wallet when it uses

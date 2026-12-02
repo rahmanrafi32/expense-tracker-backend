@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import { WalletService } from './wallet.service';
 
@@ -60,6 +61,9 @@ function setup({
     }),
   ],
   book = { id: 'book' },
+}: {
+  wallets?: ReturnType<typeof wallet>[];
+  book?: { id: string } | null;
 } = {}) {
   const totalsByMethod: Record<string, Total[]> = {
     'bkash-method': [
@@ -94,7 +98,10 @@ function setup({
   };
   return {
     prisma,
-    service: new WalletService(prisma as unknown as PrismaService),
+    service: new WalletService(
+      prisma as unknown as PrismaService,
+      {} as BalanceService,
+    ),
   };
 }
 
