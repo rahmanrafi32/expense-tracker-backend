@@ -18,9 +18,9 @@ import {
   dpsProgress,
   dpsToday,
   maturityDate,
+  postingTime,
   serializeDps,
 } from './dps-progress';
-import { postingTime } from '../utils/date';
 
 const decimalOrNull = (value: string | null | undefined) =>
   value === undefined

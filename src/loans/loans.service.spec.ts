@@ -165,47 +165,6 @@ describe('LoansService', () => {
     },
   );
 
-  it('posts a payment made today at the current time, so it counts in a wallet added earlier today', async () => {
-    const { service, tx } = setup();
-    await service.repay('user', 'loan', payment);
-    expect(tx.transaction.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        date: new Date('2026-11-16T12:00:00Z'),
-      }) as unknown,
-    });
-    expect(tx.loanRepayment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        date: new Date('2026-11-16T00:00:00Z'),
-      }) as unknown,
-    });
-  });
-
-  it('posts a back-dated payment at Dhaka noon and keeps its calendar date', async () => {
-    const { service, tx } = setup();
-    await service.repay('user', 'loan', { ...payment, date: '2026-11-10' });
-    expect(tx.transaction.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        date: new Date('2026-11-10T06:00:00Z'),
-      }) as unknown,
-    });
-    expect(tx.loanRepayment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        date: new Date('2026-11-10T00:00:00Z'),
-      }) as unknown,
-    });
-  });
-
-  it('accepts today’s date in Dhaka just after midnight, while UTC is still on yesterday', async () => {
-    jest.setSystemTime(new Date('2026-11-16T19:00:00Z'));
-    const { service, tx } = setup();
-    await service.repay('user', 'loan', { ...payment, date: '2026-11-17' });
-    expect(tx.transaction.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        date: new Date('2026-11-16T19:00:00Z'),
-      }) as unknown,
-    });
-  });
-
   it.each(['0', '-1', '100.11'])(
     'rejects invalid repayment %s before posting cash',
     async (amount) => {

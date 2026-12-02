@@ -1,9 +1,11 @@
 import { Dps, DpsInstallment, DpsStatus, Prisma } from '@prisma/client';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
-import { appToday } from '../utils/date';
+import timezone from 'dayjs/plugin/timezone';
+import { APP_TIMEZONE } from '../utils/date';
 
 dayjs.extend(utc);
+dayjs.extend(timezone);
 
 export type DpsWithInstallments = Dps & { installments: DpsInstallment[] };
 
@@ -11,7 +13,19 @@ export type DpsWithInstallments = Dps & { installments: DpsInstallment[] };
 export const DPS_DUE_SOON_DAYS = 3;
 
 /** Today's calendar date in the app time zone, as `YYYY-MM-DD`. */
-export const dpsToday = appToday;
+export const dpsToday = () => dayjs().tz(APP_TIMEZONE).format('YYYY-MM-DD');
+
+/**
+ * When a DPS payment dated `day` (`YYYY-MM-DD`) is posted as a transaction. A payment made today
+ * gets the current time, so it lists first among today's transactions; a back-dated one gets
+ * local noon, so it stays on its calendar day in every report. (UTC midnight would show as
+ * 6:00 AM in Dhaka and sort below the day's other transactions.)
+ */
+export function postingTime(day: string, today = dpsToday()) {
+  return day === today
+    ? new Date()
+    : dayjs.tz(`${day}T12:00:00`, APP_TIMEZONE).toDate();
+}
 
 /** A `@db.Date` value (UTC midnight) as `YYYY-MM-DD`. */
 export const dateOnly = (value: Date) => value.toISOString().slice(0, 10);
