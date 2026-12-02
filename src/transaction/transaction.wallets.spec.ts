@@ -33,6 +33,7 @@ function setup(row: Row) {
   };
   const prisma = {
     transaction: { findFirst: jest.fn().mockResolvedValue(stored) },
+    category: { findFirst: jest.fn().mockResolvedValue({ id: 'bank' }) },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) =>
       run(tx),
     ),
@@ -61,11 +62,6 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
       'Use transfer endpoints to change transfers',
     ],
     [
-      'a transfer fee',
-      { type: 'EXPENSE', transferFeeFor: { id: 'transfer' } },
-      'Use transfer endpoints to change transfer fees',
-    ],
-    [
       'a wallet opening balance',
       { type: 'OPENING_BALANCE' },
       "Use wallet endpoints to change a wallet's opening balance",
@@ -80,6 +76,43 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
       new BadRequestException(message),
     );
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  describe('a transfer fee', () => {
+    const fee: Row = { type: 'EXPENSE', transferFeeFor: { id: 'transfer' } };
+    const locked =
+      "Only a transfer fee's category and remark can be changed. Delete the transfer and record it again to change the rest";
+
+    it('changes its category and remark', async () => {
+      const { prisma, service } = setup(fee);
+      await service.update('user', 'transaction', {
+        categoryId: '77777777-7777-4777-8777-777777777777',
+        remark: 'NPSB charge',
+      });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, UpdateTransactionDto]>([
+      ['amount', { amount: '20.00' }],
+      ['date', { date: '2026-12-01T10:00:00.000Z' }],
+      ['wallet', { paymentMethodId: '88888888-8888-4888-8888-888888888888' }],
+      ['type', { type: 'INCOME' } as UpdateTransactionDto],
+      ['amount with a remark', { remark: 'Fee', amount: '20.00' }],
+    ])('keeps its %s locked', async (_, changes) => {
+      const { prisma, service } = setup(fee);
+      await expect(
+        service.update('user', 'transaction', changes),
+      ).rejects.toEqual(new BadRequestException(locked));
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('is deleted only with its transfer', async () => {
+      const { prisma, service } = setup(fee);
+      await expect(service.remove('user', 'transaction')).rejects.toEqual(
+        new BadRequestException('Delete the transfer to remove its fee'),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
   });
 
   it('still edits and deletes ordinary rows', async () => {

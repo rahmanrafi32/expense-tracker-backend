@@ -22,6 +22,9 @@ import { AllocationService } from '../allocation/allocation.service';
 import dayjs from 'dayjs';
 import { MONEY_IN_TYPES, netOfTypeTotals } from '../utils/transaction-sign';
 
+/** The fields of a transfer's fee row that can be edited through `/transactions`. */
+const FEE_EDITABLE_FIELDS = new Set<string>(['categoryId', 'remark']);
+
 @Injectable()
 export class TransactionService {
   constructor(
@@ -477,7 +480,10 @@ export class TransactionService {
       );
     }
 
-    this.assertNotTransferOrOpeningBalance(existingTransaction);
+    this.assertNotTransferOrOpeningBalance(
+      existingTransaction,
+      updateTransactionDto,
+    );
 
     if (
       updateTransactionDto.amount !== undefined &&
@@ -642,20 +648,39 @@ export class TransactionService {
    * so changing one row alone would break the pair or the wallet's balance. Transfers can't be
    * edited yet: they are deleted and recorded again through the transfer endpoints.
    */
-  private assertNotTransferOrOpeningBalance(row: {
-    type: LedgerType;
-    transferId: string | null;
-    transferFeeFor: { id: string } | null;
-  }): void {
+  /**
+   * Transfer legs and opening balances are written by their own endpoints. A transfer's fee row
+   * is an ordinary expense whose category and remark may be changed here (`changes`, on update);
+   * its amount, date, type and wallet come from the transfer, and deleting it means deleting
+   * the transfer.
+   */
+  private assertNotTransferOrOpeningBalance(
+    row: {
+      type: LedgerType;
+      transferId: string | null;
+      transferFeeFor: { id: string } | null;
+    },
+    changes?: UpdateTransactionDto,
+  ): void {
     if (row.transferId) {
       throw new BadRequestException(
         'Use transfer endpoints to change transfers',
       );
     }
     if (row.transferFeeFor) {
-      throw new BadRequestException(
-        'Use transfer endpoints to change transfer fees',
-      );
+      const onlyLabels =
+        changes !== undefined &&
+        Object.entries(changes).every(
+          ([field, value]) =>
+            value === undefined || FEE_EDITABLE_FIELDS.has(field),
+        );
+      if (!onlyLabels) {
+        throw new BadRequestException(
+          changes
+            ? "Only a transfer fee's category and remark can be changed. Delete the transfer and record it again to change the rest"
+            : 'Delete the transfer to remove its fee',
+        );
+      }
     }
     if (row.type === LedgerType.OPENING_BALANCE) {
       throw new BadRequestException(
