@@ -159,6 +159,15 @@ export class AllocationService {
     });
   }
 
+  /**
+   * Allocates money that arrived in a book: first to its emergency-fund debt, then to sinking
+   * funds and goals; the rest stays unallocated.
+   *
+   * Income pays the emergency debt by turning that part of the income row into a repayment.
+   * Pass `transfer` when the money came from a transfer: the transfer's TRANSFER_IN leg must stay
+   * whole and never become income, so only the repayment entry is written, on the transfer's
+   * target wallet; the leg already carries the cash.
+   */
   async allocate(
     tx: Prisma.TransactionClient,
     bookId: string,
@@ -166,6 +175,7 @@ export class AllocationService {
     allocationDate: Date,
     note?: string,
     sourceTransactionId?: string,
+    transfer?: { paymentMethodId: string },
   ) {
     if (amount.isNegative()) {
       throw new BadRequestException('Amount cannot be negative');
@@ -267,7 +277,9 @@ export class AllocationService {
           data: {
             bookId,
             categoryId: '21810011-c156-4f60-a772-768abd6e7566',
-            paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+            paymentMethodId:
+              transfer?.paymentMethodId ??
+              'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
             type: 'REPAYMENT',
             amount: emergencyAllocation,
             remark: 'Automatic emergency fund repayment',
@@ -285,30 +297,32 @@ export class AllocationService {
           },
         });
 
-        await tx.transaction.create({
-          data: {
-            bookId,
-            type: 'INCOME',
-            amount: emergencyAllocation,
-            remark: 'Emergency fund repayment',
-            date: allocationDate,
-            categoryId: '21810011-c156-4f60-a772-768abd6e7566',
-            paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
-            emergencyFundId: emergencyFund.id,
-          },
-        });
-
-        if (sourceTransactionId) {
-          const sourceTransaction = await tx.transaction.update({
-            where: { id: sourceTransactionId },
-            data: { amount: { decrement: emergencyAllocation } },
-            select: { amount: true },
+        if (!transfer) {
+          await tx.transaction.create({
+            data: {
+              bookId,
+              type: 'INCOME',
+              amount: emergencyAllocation,
+              remark: 'Emergency fund repayment',
+              date: allocationDate,
+              categoryId: '21810011-c156-4f60-a772-768abd6e7566',
+              paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+              emergencyFundId: emergencyFund.id,
+            },
           });
 
-          if (new Prisma.Decimal(sourceTransaction.amount).isZero()) {
-            await tx.transaction.delete({
+          if (sourceTransactionId) {
+            const sourceTransaction = await tx.transaction.update({
               where: { id: sourceTransactionId },
+              data: { amount: { decrement: emergencyAllocation } },
+              select: { amount: true },
             });
+
+            if (new Prisma.Decimal(sourceTransaction.amount).isZero()) {
+              await tx.transaction.delete({
+                where: { id: sourceTransactionId },
+              });
+            }
           }
         }
 

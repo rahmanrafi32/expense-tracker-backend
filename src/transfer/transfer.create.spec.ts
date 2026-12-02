@@ -207,6 +207,7 @@ describe('POST /transfers', () => {
       new Date(date),
       'Automatic allocation for transfer from Expense',
       'transfer_in',
+      { paymentMethodId: UCB_ACCOUNT },
     );
     expect(allocation.consumeUnallocated).not.toHaveBeenCalled();
     expect(calls).toEqual([

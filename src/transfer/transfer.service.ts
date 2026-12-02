@@ -176,6 +176,7 @@ export class TransferService {
             date,
             `Automatic allocation for transfer from ${from.name}`,
             incoming.id,
+            { paymentMethodId: dto.toPaymentMethodId },
           );
       }
       await this.balance.updateBookBalance(tx, from.id);
