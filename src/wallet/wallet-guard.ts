@@ -7,7 +7,14 @@ export type WalletRowPlace = {
   bookId: string;
   paymentMethodId: string;
   date: Date;
+  /**
+   * The row only has a calendar date, posted at that day's UTC midnight (a loan payment from an
+   * app that sends no `postedAt`). Nobody chose its time.
+   */
+  dateOnly?: boolean;
 };
+
+const HOUR_MS = 3_600_000;
 
 /**
  * Rejects a row that its payment method's wallet can't take:
@@ -22,9 +29,13 @@ export type WalletRowPlace = {
  * Pass `previous` when a row is edited: a row that stays where it already was (before the
  * wallet started, or inside it) is allowed, so old rows can still be corrected.
  *
- * Returns the date to save. A wallet starts at the server's clock while rows are dated by the
- * device's, so a row up to `CLOCK_SKEW_MS` before the start (a phone clock slightly behind, a
- * row recorded right after adding the wallet) is moved to the start instead of being refused.
+ * Returns the date to save. A new row is moved to the wallet's start instead of being refused
+ * when its time is not really before the start:
+ * - it is up to `CLOCK_SKEW_MS` before it: a wallet starts at the server's clock while rows are
+ *   dated by the device's (a phone clock slightly behind, a row recorded right after adding the
+ *   wallet);
+ * - it is `dateOnly` and the wallet started on that calendar day somewhere in the world: a
+ *   payment dated the day the wallet was added, in that wallet, happened after it was added.
  */
 export async function assertWalletTakesRow(
   db: Prisma.TransactionClient,
@@ -53,7 +64,10 @@ export async function assertWalletTakesRow(
   let date = row.date;
   if (!inWallet(date)) {
     if (sameMethod && !inWallet(previous.date)) return date;
-    if (startsAt.getTime() - date.getTime() > CLOCK_SKEW_MS)
+    if (
+      startsAt.getTime() - date.getTime() > CLOCK_SKEW_MS &&
+      !(row.dateOnly && startedThatDay(startsAt, date) && !previous)
+    )
       throw new BadRequestException(
         `${name} wasn't a wallet in this book yet on this date. Pick a later date or another wallet`,
       );
@@ -65,4 +79,20 @@ export async function assertWalletTakesRow(
       `${name} is archived in this book. Unarchive it to record money in it, or pick another wallet`,
     );
   return date;
+}
+
+/**
+ * Whether `startsAt` falls on the calendar day of `day` (a UTC midnight) in some time zone: the
+ * day starts first at UTC+14 and ends last at UTC−12.
+ */
+function startedThatDay(startsAt: Date, day: Date): boolean {
+  const dayStart = Date.UTC(
+    day.getUTCFullYear(),
+    day.getUTCMonth(),
+    day.getUTCDate(),
+  );
+  return (
+    startsAt.getTime() >= dayStart - 14 * HOUR_MS &&
+    startsAt.getTime() < dayStart + 36 * HOUR_MS
+  );
 }

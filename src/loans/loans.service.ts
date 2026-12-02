@@ -69,10 +69,14 @@ export class LoansService {
   private payment(dto: LoanPaymentDto) {
     const date = this.date(dto.date);
     if (dto.postedAt !== undefined)
-      return { date, postedAt: postedAtFor(dto.date, dto.postedAt) };
+      return {
+        date,
+        postedAt: postedAtFor(dto.date, dto.postedAt),
+        dateOnly: false,
+      };
     if (dto.date > dayjs().format('YYYY-MM-DD'))
       throw new BadRequestException('Actual payments cannot be future dated');
-    return { date, postedAt: date };
+    return { date, postedAt: date, dateOnly: true };
   }
 
   private async book(
@@ -115,7 +119,7 @@ export class LoansService {
     userId: string,
     loan: Loan,
     dto: LoanPaymentDto,
-    payment: { date: Date; postedAt: Date },
+    payment: { date: Date; postedAt: Date; dateOnly: boolean },
     incoming: boolean,
   ) {
     const amount = new Prisma.Decimal(dto.amount);
@@ -134,6 +138,7 @@ export class LoansService {
       bookId: loan.bookId,
       paymentMethodId: method.id,
       date: payment.postedAt,
+      dateOnly: payment.dateOnly,
     });
     const transaction = await tx.transaction.create({
       data: {

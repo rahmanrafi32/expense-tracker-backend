@@ -250,6 +250,26 @@ describe('LoansService', () => {
     expect(tx.loanRepayment.create).not.toHaveBeenCalled();
   });
 
+  it('puts an older app’s payment dated the day its wallet was added into that wallet', async () => {
+    // bKash was added at 2:30 PM in Dhaka; the app sent only today's date.
+    const startsAt = new Date('2026-11-16T08:30:00.000Z');
+    const { service, tx } = setup();
+    tx.bookWallet.findFirst.mockResolvedValue({
+      startsAt,
+      archivedAt: null,
+      paymentMethod: { name: 'bKash' },
+    });
+    await service.repay('user', 'loan', payment);
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ date: startsAt }) as unknown,
+    });
+    expect(tx.loanRepayment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        date: new Date('2026-11-16T00:00:00.000Z'),
+      }) as unknown,
+    });
+  });
+
   it.each(['0', '-1', '100.11'])(
     'rejects invalid repayment %s before posting cash',
     async (amount) => {

@@ -90,6 +90,27 @@ describe('assertWalletTakesRow', () => {
     ).resolves.toEqual(new Date('2026-12-02T08:29:00.000Z'));
   });
 
+  it('puts a date-only payment from the day the wallet was added into the wallet', async () => {
+    // A loan repayment dated Dec 2 from an app that sends no time: posted at UTC midnight.
+    const dateOnly = { ...row('2026-12-02T00:00:00.000Z'), dateOnly: true };
+    await expect(assertWalletTakesRow(db(bkash).db, dateOnly)).resolves.toEqual(
+      startsAt,
+    );
+    // The same payment with a time somebody chose is really before the wallet.
+    await expect(
+      assertWalletTakesRow(db(bkash).db, row('2026-12-02T00:00:00.000Z')),
+    ).rejects.toThrow(notYet);
+  });
+
+  it('still rejects a date-only payment from a day before the wallet was added', async () => {
+    await expect(
+      assertWalletTakesRow(db(bkash).db, {
+        ...row('2026-11-30T00:00:00.000Z'),
+        dateOnly: true,
+      }),
+    ).rejects.toThrow(notYet);
+  });
+
   it('rejects a new row in an archived wallet', async () => {
     await expect(
       assertWalletTakesRow(db(archived).db, row('2026-12-12T03:00:00.000Z')),
