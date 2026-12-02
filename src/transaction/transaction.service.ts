@@ -9,7 +9,12 @@ import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
-import { BookType, Prisma, Transaction } from '@prisma/client';
+import {
+  BookType,
+  Prisma,
+  Transaction,
+  TransactionType as LedgerType,
+} from '@prisma/client';
 import { BalanceService } from '../balance/balance.service';
 import { type TransactionUpdateData } from './types/transaction-update-data.type';
 import { AllocationService } from '../allocation/allocation.service';
@@ -410,6 +415,7 @@ export class TransactionService {
         loan: { select: { id: true, personName: true, direction: true } },
         loanRepayment: { select: { id: true } },
         dps: { select: { id: true, bankName: true } },
+        transferFeeFor: { select: { id: true } },
         category: {
           select: {
             id: true,
@@ -440,7 +446,10 @@ export class TransactionService {
   ) {
     const existingTransaction = await this.prisma.transaction.findFirst({
       where: { id, book: { userId } },
-      include: { book: { select: { userId: true } } },
+      include: {
+        book: { select: { userId: true } },
+        transferFeeFor: { select: { id: true } },
+      },
     });
 
     if (!existingTransaction) {
@@ -458,6 +467,8 @@ export class TransactionService {
         'Use DPS endpoints to correct DPS transactions',
       );
     }
+
+    this.assertNotTransferOrOpeningBalance(existingTransaction);
 
     if (
       updateTransactionDto.amount !== undefined &&
@@ -585,6 +596,7 @@ export class TransactionService {
         'Use DPS endpoints to delete DPS transactions',
       );
     }
+    this.assertNotTransferOrOpeningBalance(transaction);
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const deletedTransaction = await tx.transaction.delete({
         where: { id },
@@ -592,6 +604,33 @@ export class TransactionService {
       await this.balanceService.updateBookBalance(tx, transaction.bookId);
       return deletedTransaction;
     });
+  }
+
+  /**
+   * Transfer legs, transfer fees and wallet opening balances belong to a transfer or a wallet,
+   * so changing one row alone would break the pair or the wallet's balance. Transfers can't be
+   * edited yet: they are deleted and recorded again through the transfer endpoints.
+   */
+  private assertNotTransferOrOpeningBalance(row: {
+    type: LedgerType;
+    transferId: string | null;
+    transferFeeFor: { id: string } | null;
+  }): void {
+    if (row.transferId) {
+      throw new BadRequestException(
+        'Use transfer endpoints to change transfers',
+      );
+    }
+    if (row.transferFeeFor) {
+      throw new BadRequestException(
+        'Use transfer endpoints to change transfer fees',
+      );
+    }
+    if (row.type === LedgerType.OPENING_BALANCE) {
+      throw new BadRequestException(
+        "Use wallet endpoints to change a wallet's opening balance",
+      );
+    }
   }
 
   /**
