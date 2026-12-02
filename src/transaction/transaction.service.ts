@@ -31,6 +31,37 @@ import { MONEY_IN_TYPES, netOfTypeTotals } from '../utils/transaction-sign';
 /** The fields of a transfer's fee row that can be edited through `/transactions`. */
 const FEE_EDITABLE_FIELDS = new Set<string>(['categoryId', 'remark']);
 
+/**
+ * Whether an update leaves this field of a row as it is. The app sends the whole form, so a
+ * fee-row edit carries its unchanged amount, date, type and wallet too.
+ */
+function keepsField(
+  row: {
+    type: LedgerType;
+    amount: Prisma.Decimal;
+    date: Date;
+    paymentMethodId: string | null;
+  },
+  field: string,
+  value: unknown,
+): boolean {
+  switch (field) {
+    case 'amount':
+      return new Prisma.Decimal(value as string).equals(row.amount);
+    case 'date':
+      return new Date(value as string).getTime() === row.date.getTime();
+    case 'type':
+      return value === row.type;
+    case 'paymentMethodId':
+      return value === row.paymentMethodId;
+    case 'autoAllocate':
+      // Only applies to income; a fee row is an expense.
+      return true;
+    default:
+      return false;
+  }
+}
+
 @Injectable()
 export class TransactionService {
   constructor(
@@ -715,6 +746,9 @@ export class TransactionService {
   private assertNotTransferOrOpeningBalance(
     row: {
       type: LedgerType;
+      amount: Prisma.Decimal;
+      date: Date;
+      paymentMethodId: string | null;
       transferId: string | null;
       transferFeeFor: { id: string } | null;
     },
@@ -730,7 +764,9 @@ export class TransactionService {
         changes !== undefined &&
         Object.entries(changes).every(
           ([field, value]) =>
-            value === undefined || FEE_EDITABLE_FIELDS.has(field),
+            value === undefined ||
+            FEE_EDITABLE_FIELDS.has(field) ||
+            keepsField(row, field, value),
         );
       if (!onlyLabels) {
         throw new BadRequestException(

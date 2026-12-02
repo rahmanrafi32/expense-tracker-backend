@@ -23,9 +23,13 @@ function setup(row: Row) {
     dpsId: null,
     transferId: null,
     transferFeeFor: null,
+    amount: new Prisma.Decimal('10.00'),
+    date: new Date('2026-12-02T11:00:00.000Z'),
+    paymentMethodId: '33333333-3333-4333-8333-333333333333',
     ...row,
   };
   const tx = {
+    bookWallet: { findFirst: jest.fn().mockResolvedValue(null) },
     transaction: {
       update: jest.fn().mockResolvedValue(stored),
       delete: jest.fn().mockResolvedValue(stored),
@@ -34,6 +38,11 @@ function setup(row: Row) {
   const prisma = {
     transaction: { findFirst: jest.fn().mockResolvedValue(stored) },
     category: { findFirst: jest.fn().mockResolvedValue({ id: 'bank' }) },
+    paymentMethod: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333' }),
+    },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) =>
       run(tx),
     ),
@@ -82,6 +91,20 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
     const fee: Row = { type: 'EXPENSE', transferFeeFor: { id: 'transfer' } };
     const locked =
       "Only a transfer fee's category and remark can be changed. Delete the transfer and record it again to change the rest";
+
+    it('accepts the whole form when only the category and remark changed', async () => {
+      const { prisma, service } = setup(fee);
+      await service.update('user', 'transaction', {
+        type: 'EXPENSE',
+        amount: '10',
+        date: '2026-12-02T11:00:00.000Z',
+        paymentMethodId: '33333333-3333-4333-8333-333333333333',
+        categoryId: '77777777-7777-4777-8777-777777777777',
+        remark: 'NPSB charge',
+        autoAllocate: false,
+      } as UpdateTransactionDto);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
 
     it('changes its category and remark', async () => {
       const { prisma, service } = setup(fee);
