@@ -9,6 +9,7 @@ import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { postedAtFor } from '../common/posted-at';
+import { assertWalletExistedOn } from '../wallet/wallet-dates';
 import {
   CreateLoanDto,
   LoanPaymentDto,
@@ -129,6 +130,11 @@ export class LoansService {
       },
     });
     if (!method) throw new BadRequestException('Payment method not found');
+    await assertWalletExistedOn(tx, {
+      bookId: loan.bookId,
+      paymentMethodId: method.id,
+      date: payment.postedAt,
+    });
     const transaction = await tx.transaction.create({
       data: {
         bookId: loan.bookId,

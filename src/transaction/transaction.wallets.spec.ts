@@ -126,3 +126,101 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
     },
   );
 });
+
+describe('Rows dated before their wallet started', () => {
+  const bkash = {
+    startsAt: new Date('2026-12-02T08:30:00.000Z'),
+    paymentMethod: { name: 'bKash' },
+  };
+  const stored = {
+    id: 'transaction',
+    bookId: 'book',
+    type: 'EXPENSE',
+    loanId: null,
+    dpsId: null,
+    transferId: null,
+    transferFeeFor: null,
+    paymentMethodId: 'city',
+    date: new Date('2026-11-05T06:00:00.000Z'),
+  };
+
+  function setupWrites(wallet: typeof bkash | null) {
+    const tx = {
+      bookWallet: { findFirst: jest.fn().mockResolvedValue(wallet) },
+      transaction: {
+        create: jest.fn().mockResolvedValue(stored),
+        update: jest.fn().mockResolvedValue(stored),
+      },
+    };
+    const prisma = {
+      book: { findFirst: jest.fn().mockResolvedValue({ type: 'EXPENSE' }) },
+      category: { findFirst: jest.fn().mockResolvedValue({ id: 'food' }) },
+      paymentMethod: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'bkash' }),
+      },
+      transaction: {
+        findFirst: jest.fn().mockResolvedValue(stored),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) =>
+        run(tx),
+      ),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([
+          { id: 'transaction', balanceAfterTransaction: '100' },
+        ]),
+    };
+    const service = new TransactionService(
+      prisma as unknown as PrismaService,
+      { updateBookBalance: jest.fn() } as unknown as BalanceService,
+      { consumeUnallocated: jest.fn() } as unknown as AllocationService,
+    );
+    return { tx, service };
+  }
+
+  it('rejects a new row in a wallet dated before the wallet was added', async () => {
+    const { tx, service } = setupWrites(bkash);
+    await expect(
+      service.create('user', {
+        bookId: 'book',
+        type: 'EXPENSE',
+        amount: '50.00',
+        date: '2026-12-02T04:00:00.000Z',
+        categoryId: 'food',
+        paymentMethodId: 'bkash',
+      } as CreateTransactionDto),
+    ).rejects.toThrow("bKash wasn't a wallet");
+    expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          paymentMethodId: 'bkash',
+          startsAt: { gt: new Date('2026-12-02T04:00:00.000Z') },
+        }) as unknown,
+      }),
+    );
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects moving a row into a wallet before the wallet was added', async () => {
+    const { tx, service } = setupWrites(bkash);
+    await expect(
+      service.update('user', 'transaction', { paymentMethodId: 'bkash' }),
+    ).rejects.toThrow("bKash wasn't a wallet");
+    expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          startsAt: { gt: stored.date },
+        }) as unknown,
+      }),
+    );
+    expect(tx.transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('skips the check when an edit changes neither date nor method', async () => {
+    const { tx, service } = setupWrites(bkash);
+    await service.update('user', 'transaction', { remark: 'Lunch' });
+    expect(tx.bookWallet.findFirst).not.toHaveBeenCalled();
+    expect(tx.transaction.update).toHaveBeenCalled();
+  });
+});

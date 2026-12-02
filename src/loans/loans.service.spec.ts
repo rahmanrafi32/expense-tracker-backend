@@ -53,6 +53,7 @@ function setup(loan = original) {
       delete: jest.fn().mockResolvedValue(loan),
     },
     paymentMethod: { findFirst: jest.fn().mockResolvedValue({ id: 'method' }) },
+    bookWallet: { findFirst: jest.fn().mockResolvedValue(null) },
     transaction: {
       create: jest
         .fn()
@@ -222,6 +223,31 @@ describe('LoansService', () => {
         date: new Date('2026-11-16T00:00:00.000Z'),
       }) as unknown,
     });
+  });
+
+  it('checks the wallet existed at the cash row’s moment and rejects an earlier one', async () => {
+    const { service, tx } = setup();
+    tx.bookWallet.findFirst.mockResolvedValue({
+      startsAt: new Date('2026-11-16T12:00:00.000Z'),
+      paymentMethod: { name: 'bKash' },
+    });
+    await expect(
+      service.repay('user', 'loan', {
+        ...payment,
+        postedAt: '2026-11-16T11:00:00.000Z',
+      }),
+    ).rejects.toThrow("bKash wasn't a wallet");
+    expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          bookId: 'book',
+          paymentMethodId: 'method',
+          startsAt: { gt: new Date('2026-11-16T11:00:00.000Z') },
+        }) as unknown,
+      }),
+    );
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+    expect(tx.loanRepayment.create).not.toHaveBeenCalled();
   });
 
   it.each(['0', '-1', '100.11'])(

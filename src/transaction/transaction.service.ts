@@ -7,6 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { assertWalletExistedOn } from '../wallet/wallet-dates';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
 import {
@@ -108,15 +109,23 @@ export class TransactionService {
       throw new BadRequestException('Payment method not found');
     }
 
+    const date = dayjs(createTransactionDto.date).toDate();
+
     try {
       const newTransaction = await this.prisma.$transaction(
         async (tx: Prisma.TransactionClient) => {
+          await assertWalletExistedOn(tx, {
+            bookId: createTransactionDto.bookId,
+            paymentMethodId: paymentMethod.id,
+            date,
+          });
+
           const newTransaction = await tx.transaction.create({
             data: {
               id: createTransactionDto.id,
               bookId: createTransactionDto.bookId,
               type: createTransactionDto.type,
-              date: dayjs(createTransactionDto.date).toDate(),
+              date,
               amount: createTransactionDto.amount
                 ? decimalAmount
                 : new Prisma.Decimal(0),
@@ -165,7 +174,7 @@ export class TransactionService {
               tx,
               createTransactionDto.bookId,
               decimalAmount,
-              dayjs(createTransactionDto.date).toDate(),
+              date,
               `Automatic allocation for income transaction`,
               newTransaction.id,
             );
@@ -540,8 +549,30 @@ export class TransactionService {
       updateData.paymentMethodId = paymentMethod.id;
     }
 
+    const paymentMethodId =
+      updateData.paymentMethodId ?? existingTransaction.paymentMethodId;
+    const movesInTime =
+      updateData.date !== undefined || updateData.paymentMethodId !== undefined;
+
     const updatedTransaction = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
+        if (movesInTime && paymentMethodId) {
+          await assertWalletExistedOn(
+            tx,
+            {
+              bookId: existingTransaction.bookId,
+              paymentMethodId,
+              date: updateData.date ?? existingTransaction.date,
+            },
+            existingTransaction.paymentMethodId
+              ? {
+                  paymentMethodId: existingTransaction.paymentMethodId,
+                  date: existingTransaction.date,
+                }
+              : undefined,
+          );
+        }
+
         const updatedTransaction = await tx.transaction.update({
           where: { id },
           data: updateData,

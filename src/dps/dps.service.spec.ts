@@ -66,6 +66,7 @@ function setup(dps: DpsRecord = original) {
       delete: jest.fn().mockResolvedValue({}),
     },
     paymentMethod: { findFirst: jest.fn().mockResolvedValue({ id: 'method' }) },
+    bookWallet: { findFirst: jest.fn().mockResolvedValue(null) },
     transaction: {
       create: jest.fn().mockResolvedValue({ id: 'transaction' }),
       findMany: jest.fn().mockResolvedValue([{ id: 'payout' }]),
@@ -207,6 +208,36 @@ describe('DpsService', () => {
         kind: DpsStatus.ENCASHED,
       }),
     ).rejects.toThrow('payment date');
+  });
+
+  it('rejects installments and payouts dated before their wallet started', async () => {
+    const paid = setup();
+    paid.tx.bookWallet.findFirst.mockResolvedValue({
+      startsAt: new Date('2026-11-16T12:00:00.000Z'),
+      paymentMethod: { name: 'bKash' },
+    });
+    await expect(
+      paid.service.payInstallment('user', 'dps', {
+        ...payment,
+        postedAt: '2026-11-16T05:30:00.000Z',
+      }),
+    ).rejects.toThrow("bKash wasn't a wallet");
+    expect(paid.tx.transaction.create).not.toHaveBeenCalled();
+
+    const closed = setup();
+    closed.tx.bookWallet.findFirst.mockResolvedValue({
+      startsAt: new Date('2026-11-16T12:00:00.000Z'),
+      paymentMethod: { name: 'bKash' },
+    });
+    await expect(
+      closed.service.close('user', 'dps', {
+        ...payment,
+        postedAt: '2026-11-16T05:30:00.000Z',
+        amount: '9000.00',
+        kind: DpsStatus.ENCASHED,
+      }),
+    ).rejects.toThrow("bKash wasn't a wallet");
+    expect(closed.tx.transaction.create).not.toHaveBeenCalled();
   });
 
   it('reverses only the latest installment and restores its allocation', async () => {

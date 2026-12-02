@@ -8,6 +8,7 @@ import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { postedAtFor } from '../common/posted-at';
+import { assertWalletExistedOn } from '../wallet/wallet-dates';
 import {
   CloseDpsDto,
   CreateDpsDto,
@@ -325,6 +326,11 @@ export class DpsService {
       if (installmentNo > dps.tenureMonths)
         throw new BadRequestException('Every installment is already paid');
       const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
+      await assertWalletExistedOn(tx, {
+        bookId: dps.bookId,
+        paymentMethodId: method.id,
+        date: postedAt,
+      });
       const total = fineAmount ? amount.plus(fineAmount) : amount;
       const transaction = await tx.transaction.create({
         data: {
@@ -397,6 +403,11 @@ export class DpsService {
           'A DPS matures on its maturity date. Close it as encashed instead.',
         );
       const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
+      await assertWalletExistedOn(tx, {
+        bookId: dps.bookId,
+        paymentMethodId: method.id,
+        date: postedAt,
+      });
       // Payout cash is not income to allocate, the same as incoming loan cash.
       await tx.transaction.create({
         data: {
