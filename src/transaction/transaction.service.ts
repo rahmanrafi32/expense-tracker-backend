@@ -19,7 +19,7 @@ import { BalanceService } from '../balance/balance.service';
 import { type TransactionUpdateData } from './types/transaction-update-data.type';
 import { AllocationService } from '../allocation/allocation.service';
 import dayjs from 'dayjs';
-import { netOfTypeTotals } from '../utils/transaction-sign';
+import { MONEY_IN_TYPES, netOfTypeTotals } from '../utils/transaction-sign';
 
 @Injectable()
 export class TransactionService {
@@ -654,7 +654,7 @@ export class TransactionService {
           "id",
           SUM(
             CASE
-              WHEN "type" = 'INCOME' THEN "amount"
+              WHEN "type"::text IN (${Prisma.join(MONEY_IN_TYPES)}) THEN "amount"
               ELSE -"amount"
             END
           ) OVER (

@@ -1,5 +1,6 @@
 import { Prisma, TransactionType } from '@prisma/client';
 import {
+  MONEY_IN_TYPES,
   isMoneyIn,
   netOfTypeTotals,
   signedAmount,
@@ -30,6 +31,18 @@ describe('transaction-sign', () => {
       for (const type of Object.values(TransactionType)) {
         expect(() => isMoneyIn(type)).not.toThrow();
       }
+    });
+  });
+
+  describe('MONEY_IN_TYPES', () => {
+    it('lists exactly the types that add money', () => {
+      expect([...MONEY_IN_TYPES].sort()).toEqual(
+        [
+          TransactionType.INCOME,
+          TransactionType.OPENING_BALANCE,
+          TransactionType.TRANSFER_IN,
+        ].sort(),
+      );
     });
   });
 

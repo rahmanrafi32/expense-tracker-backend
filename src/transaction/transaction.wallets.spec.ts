@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../database/prisma.service';
@@ -88,6 +89,20 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
     await service.remove('user', 'transaction');
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('signs transfers and opening balances correctly in the running balance', async () => {
+    const { prisma, service } = setup({ type: 'EXPENSE' });
+
+    await service.findOne('user', 'transaction');
+
+    const [[query]] = prisma.$queryRaw.mock.calls as [[Prisma.Sql]];
+    expect(query.sql).toContain('"type"::text IN (');
+    expect(query.values).toEqual(
+      expect.arrayContaining(['INCOME', 'TRANSFER_IN', 'OPENING_BALANCE']),
+    );
+    expect(query.values).not.toContain('TRANSFER_OUT');
+    expect(query.values).not.toContain('EXPENSE');
   });
 
   it.each(['TRANSFER_IN', 'TRANSFER_OUT', 'OPENING_BALANCE'])(

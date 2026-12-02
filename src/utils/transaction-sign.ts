@@ -34,6 +34,10 @@ export function isMoneyIn(type: TransactionType): boolean {
   }
 }
 
+/** Every type that adds money to its book, for queries that must sign rows in SQL. */
+export const MONEY_IN_TYPES: readonly TransactionType[] =
+  Object.values(TransactionType).filter(isMoneyIn);
+
 /** The row's effect on its book's balance: the amount for money in, its negation for money out. */
 export function signedAmount(
   type: TransactionType,
