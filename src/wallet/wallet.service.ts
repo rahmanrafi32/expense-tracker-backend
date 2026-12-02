@@ -347,6 +347,76 @@ export class WalletService {
     return this.findOne(userId, id);
   }
 
+  /**
+   * Removes a wallet. A non-main wallet can go only while nothing but its opening balance was
+   * recorded in it (otherwise it is archived instead); its opening row goes with it. The main
+   * wallet can go only when it is the book's last wallet, which turns wallets off for the book.
+   * No other transaction is touched.
+   */
+  async remove(userId: string, id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const found = await tx.bookWallet.findFirst({
+        where: { id, book: { userId } },
+        select: { bookId: true },
+      });
+      if (!found) throw new NotFoundException(`Wallet ${id} not found`);
+
+      await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${found.bookId} FOR UPDATE`;
+      const wallet = await tx.bookWallet.findUniqueOrThrow({
+        where: { id },
+        select: {
+          bookId: true,
+          paymentMethodId: true,
+          isMain: true,
+          isDefault: true,
+          startsAt: true,
+          openingTransactionId: true,
+        },
+      });
+
+      if (wallet.isMain) {
+        const wallets = await tx.bookWallet.count({
+          where: { bookId: wallet.bookId },
+        });
+        if (wallets > 1) {
+          throw new BadRequestException(
+            'The main wallet can only be deleted after every other wallet in the book',
+          );
+        }
+        await tx.bookWallet.delete({ where: { id } });
+        return;
+      }
+
+      const otherRows = await tx.transaction.count({
+        where: {
+          ...walletRowsWhere(wallet),
+          ...(wallet.openingTransactionId
+            ? { id: { not: wallet.openingTransactionId } }
+            : {}),
+        },
+      });
+      if (otherRows > 0) {
+        throw new BadRequestException(
+          'This wallet has transactions. Archive it instead once its balance is zero',
+        );
+      }
+
+      await tx.bookWallet.delete({ where: { id } });
+      if (wallet.isDefault) {
+        await tx.bookWallet.updateMany({
+          where: { bookId: wallet.bookId, isMain: true },
+          data: { isDefault: true },
+        });
+      }
+      if (wallet.openingTransactionId) {
+        await tx.transaction.delete({
+          where: { id: wallet.openingTransactionId },
+        });
+        await this.balance.updateBookBalance(tx, wallet.bookId);
+      }
+    });
+  }
+
   /** Creates, changes or removes a non-main wallet's opening row, then updates the book. */
   private async setOpeningBalance(
     tx: Prisma.TransactionClient,

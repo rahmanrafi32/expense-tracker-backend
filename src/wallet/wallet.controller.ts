@@ -1,7 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -51,5 +54,18 @@ export class WalletController {
     @Body() dto: UpdateWalletDto,
   ) {
     return this.wallets.update(req.user.userId, id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Delete a wallet that has nothing but its opening balance, or the last (main) wallet of a book',
+  })
+  async remove(
+    @Request() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    await this.wallets.remove(req.user.userId, id);
   }
 }
