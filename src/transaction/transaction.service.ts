@@ -149,15 +149,15 @@ export class TransactionService {
       throw new BadRequestException('Payment method not found');
     }
 
-    const date = dayjs(createTransactionDto.date).toDate();
+    const requestedDate = dayjs(createTransactionDto.date).toDate();
 
     try {
       const newTransaction = await this.prisma.$transaction(
         async (tx: Prisma.TransactionClient) => {
-          await assertWalletTakesRow(tx, {
+          const date = await assertWalletTakesRow(tx, {
             bookId: createTransactionDto.bookId,
             paymentMethodId: paymentMethod.id,
-            date,
+            date: requestedDate,
           });
 
           const newTransaction = await tx.transaction.create({
@@ -652,7 +652,7 @@ export class TransactionService {
     const updatedTransaction = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
         if (movesInTime && paymentMethodId) {
-          await assertWalletTakesRow(
+          const date = await assertWalletTakesRow(
             tx,
             {
               bookId: existingTransaction.bookId,
@@ -666,6 +666,8 @@ export class TransactionService {
                 }
               : undefined,
           );
+          if (date.getTime() !== existingTransaction.date.getTime())
+            updateData.date = date;
         }
 
         const updatedTransaction = await tx.transaction.update({

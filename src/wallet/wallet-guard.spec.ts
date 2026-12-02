@@ -51,19 +51,43 @@ describe('assertWalletTakesRow', () => {
   it('accepts any row for the main wallet or a method with no wallet', async () => {
     await expect(
       assertWalletTakesRow(db(null).db, row('2020-01-01T00:00:00.000Z')),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(new Date('2020-01-01T00:00:00.000Z'));
   });
 
   it('accepts a row in an active wallet from its start', async () => {
     await expect(
       assertWalletTakesRow(db(bkash).db, row('2026-12-02T08:30:00.000Z')),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(startsAt);
   });
 
   it('rejects a row dated before its wallet started', async () => {
     await expect(
       assertWalletTakesRow(db(bkash).db, row('2026-12-02T03:00:00.000Z')),
     ).rejects.toEqual(new BadRequestException(notYet));
+  });
+
+  it('moves a row a few seconds before the start into the wallet (phone clock behind)', async () => {
+    // Recorded right after adding bKash on a phone 40 seconds behind the server.
+    await expect(
+      assertWalletTakesRow(db(bkash).db, row('2026-12-02T08:29:20.000Z')),
+    ).resolves.toEqual(startsAt);
+    // Up to 5 minutes is allowed; more is a real earlier date.
+    await expect(
+      assertWalletTakesRow(db(bkash).db, row('2026-12-02T08:25:00.000Z')),
+    ).resolves.toEqual(startsAt);
+    await expect(
+      assertWalletTakesRow(db(bkash).db, row('2026-12-02T08:24:59.000Z')),
+    ).rejects.toThrow(notYet);
+  });
+
+  it('keeps an edit of history from before the wallet at its date, even just before the start', async () => {
+    await expect(
+      assertWalletTakesRow(
+        db(bkash).db,
+        row('2026-12-02T08:29:00.000Z'),
+        was('2026-12-02T08:20:00.000Z'),
+      ),
+    ).resolves.toEqual(new Date('2026-12-02T08:29:00.000Z'));
   });
 
   it('rejects a new row in an archived wallet', async () => {
@@ -80,7 +104,7 @@ describe('assertWalletTakesRow', () => {
         row('2026-11-06T06:00:00.000Z'),
         was('2026-11-05T06:00:00.000Z'),
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(new Date('2026-11-06T06:00:00.000Z'));
     // A row already in an archived wallet, moved a day.
     await expect(
       assertWalletTakesRow(
@@ -88,7 +112,7 @@ describe('assertWalletTakesRow', () => {
         row('2026-12-04T06:00:00.000Z'),
         was('2026-12-03T06:00:00.000Z'),
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(new Date('2026-12-04T06:00:00.000Z'));
   });
 
   it('rejects an edit that moves a row into a wallet that cannot take it', async () => {

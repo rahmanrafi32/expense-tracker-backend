@@ -334,6 +334,23 @@ describe('POST /transfers', () => {
     expect(tx.transfer.create).not.toHaveBeenCalled();
   });
 
+  it('dates a transfer recorded just before its wallet started at the wallet’s start', async () => {
+    // bKash was added 40 seconds after the phone's time for the transfer.
+    const startsAt = new Date('2026-12-02T11:00:40.000Z');
+    const { tx, service } = setup({
+      startedLater: {
+        startsAt,
+        archivedAt: null,
+        paymentMethod: { name: 'bKash' },
+      },
+    });
+    await service.create('user', sameBook);
+    expect(tx.transfer.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ date: startsAt }) as unknown,
+    });
+    expect(created(tx).map((row) => row.date)).toEqual([startsAt, startsAt]);
+  });
+
   it('returns the existing transfer when the same client id is sent again', async () => {
     const { prisma, service } = setup();
     const result = await service.create('user', {

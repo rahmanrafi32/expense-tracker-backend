@@ -135,7 +135,7 @@ export class TransferService {
       throw new BadRequestException(
         'Pick two different wallets to transfer between',
       );
-    const date = new Date(dto.date);
+    const requestedDate = new Date(dto.date);
     const remark = dto.remark?.trim() || null;
 
     const id = await this.prisma.$transaction(async (tx) => {
@@ -145,18 +145,22 @@ export class TransferService {
           'Both books must use the same currency to transfer between them',
         );
 
-      const fromWallet = await this.activeWallet(
+      const source = await this.activeWallet(
         tx,
         from,
         dto.fromPaymentMethodId,
-        date,
+        requestedDate,
       );
-      const toWallet = await this.activeWallet(
+      const target = await this.activeWallet(
         tx,
         to,
         dto.toPaymentMethodId,
-        date,
+        requestedDate,
       );
+      // Either side may move the date to its wallet's start; the later one suits both.
+      const date = source.date > target.date ? source.date : target.date;
+      const fromWallet = source.name;
+      const toWallet = target.name;
 
       const transfer = await tx.transfer.create({
         data: {
@@ -268,13 +272,17 @@ export class TransferService {
     return { from, to };
   }
 
-  /** The wallet's name, after checking it is an active wallet of the book that existed on `date`. */
+  /**
+   * The wallet's name and the date to save, after checking it is an active wallet of the book
+   * that can take a row at `date` (see assertWalletTakesRow). The book's name makes the errors
+   * clear when the two sides are in different books.
+   */
   private async activeWallet(
     tx: Prisma.TransactionClient,
     book: LockedBook,
     paymentMethodId: string,
     date: Date,
-  ): Promise<string> {
+  ): Promise<{ name: string; date: Date }> {
     const wallet = await tx.bookWallet.findUnique({
       where: { bookId_paymentMethodId: { bookId: book.id, paymentMethodId } },
       select: { archivedAt: true, paymentMethod: { select: { name: true } } },
@@ -288,12 +296,14 @@ export class TransferService {
       throw new BadRequestException(
         `${name} is archived in ${book.name}. Unarchive it first`,
       );
-    await assertWalletTakesRow(tx, {
-      bookId: book.id,
-      paymentMethodId,
-      date,
-    });
-    return name;
+    return {
+      name,
+      date: await assertWalletTakesRow(tx, {
+        bookId: book.id,
+        paymentMethodId,
+        date,
+      }),
+    };
   }
 }
 

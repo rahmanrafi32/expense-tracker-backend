@@ -115,12 +115,10 @@ export class EmergencyService {
         }
       }
 
-      const entryDate = dto.date ? dayjs(dto.date).toDate() : dayjs().toDate();
-
-      await assertWalletTakesRow(tx, {
+      const entryDate = await assertWalletTakesRow(tx, {
         bookId: dto.bookId,
         paymentMethodId: paymentMethod.id,
-        date: entryDate,
+        date: dto.date ? dayjs(dto.date).toDate() : dayjs().toDate(),
       });
 
       const transactionType =

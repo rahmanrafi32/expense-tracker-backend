@@ -271,6 +271,23 @@ describe('Rows dated before their wallet started', () => {
     expect(tx.transaction.create).not.toHaveBeenCalled();
   });
 
+  it('saves a row recorded seconds before the wallet started at the wallet’s start', async () => {
+    const { tx, service } = setupWrites(bkash);
+    await service.create('user', {
+      bookId: 'book',
+      type: 'EXPENSE',
+      amount: '50.00',
+      date: '2026-12-02T08:29:20.000Z',
+      categoryId: 'food',
+      paymentMethodId: 'bkash',
+    } as CreateTransactionDto);
+    expect(tx.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ date: bkash.startsAt }) as unknown,
+      }),
+    );
+  });
+
   it('rejects moving a row into a wallet before the wallet was added', async () => {
     const { tx, service } = setupWrites(bkash);
     await expect(

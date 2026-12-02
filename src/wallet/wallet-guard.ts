@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { CLOCK_SKEW_MS } from '../common/posted-at';
 
 /** Where a row sits: its book, its payment method and its moment. */
 export type WalletRowPlace = {
@@ -20,12 +21,16 @@ export type WalletRowPlace = {
  *
  * Pass `previous` when a row is edited: a row that stays where it already was (before the
  * wallet started, or inside it) is allowed, so old rows can still be corrected.
+ *
+ * Returns the date to save. A wallet starts at the server's clock while rows are dated by the
+ * device's, so a row up to `CLOCK_SKEW_MS` before the start (a phone clock slightly behind, a
+ * row recorded right after adding the wallet) is moved to the start instead of being refused.
  */
 export async function assertWalletTakesRow(
   db: Prisma.TransactionClient,
   row: WalletRowPlace,
   previous?: Omit<WalletRowPlace, 'bookId'>,
-): Promise<void> {
+): Promise<Date> {
   const wallet = await db.bookWallet.findFirst({
     where: {
       bookId: row.bookId,
@@ -38,24 +43,26 @@ export async function assertWalletTakesRow(
       paymentMethod: { select: { name: true } },
     },
   });
-  if (!wallet?.startsAt) return;
+  if (!wallet?.startsAt) return row.date;
 
   const startsAt = wallet.startsAt;
   const inWallet = (date: Date) => date >= startsAt;
   const sameMethod = previous?.paymentMethodId === row.paymentMethodId;
   const name = wallet.paymentMethod.name;
 
-  if (!inWallet(row.date)) {
-    if (sameMethod && !inWallet(previous.date)) return;
-    throw new BadRequestException(
-      `${name} wasn't a wallet in this book yet on this date. Pick a later date or another wallet`,
-    );
+  let date = row.date;
+  if (!inWallet(date)) {
+    if (sameMethod && !inWallet(previous.date)) return date;
+    if (startsAt.getTime() - date.getTime() > CLOCK_SKEW_MS)
+      throw new BadRequestException(
+        `${name} wasn't a wallet in this book yet on this date. Pick a later date or another wallet`,
+      );
+    date = startsAt;
   }
 
-  if (wallet.archivedAt) {
-    if (sameMethod && inWallet(previous.date)) return;
+  if (wallet.archivedAt && !(sameMethod && inWallet(previous.date)))
     throw new BadRequestException(
       `${name} is archived in this book. Unarchive it to record money in it, or pick another wallet`,
     );
-  }
+  return date;
 }
