@@ -6,6 +6,7 @@ import { PrismaService } from '../database/prisma.service';
 import { SpendingTrendsService } from '../spending-trends/spending-trends.service';
 import { GetCashFlowDto, CashFlowDayDto } from './dto/cash-flow-query.dto';
 import dayjs from 'dayjs';
+import { netOfTypeTotals, signedAmount } from '../utils/transaction-sign';
 import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense-frequency.constants';
 
 @Injectable()
@@ -109,25 +110,18 @@ export class CashFlowService {
       }),
     ]);
 
-    const incomeTotal = new Prisma.Decimal(
-      balanceTotals.find((total) => total.type === TransactionType.INCOME)?._sum
-        .amount ?? 0,
-    );
-    const expenseTotal = new Prisma.Decimal(
-      balanceTotals.find((total) => total.type === TransactionType.EXPENSE)
-        ?._sum.amount ?? 0,
-    );
-    let currentBalance = incomeTotal.minus(expenseTotal);
+    // Transfers and opening balances move the book's cash, so they count here too.
+    let currentBalance = netOfTypeTotals(balanceTotals);
 
     const transactionEvents = new Map<string, Prisma.Decimal>();
     const incomeMonthsWithPlans = new Set<string>();
     for (const transaction of futureTransactions) {
       const transactionDate = dayjs(transaction.date).startOf('day');
-      const amount = new Prisma.Decimal(transaction.amount);
-      const signedAmount =
-        transaction.type === TransactionType.INCOME ? amount : amount.negated();
-
-      this.addEvent(transactionEvents, transactionDate, signedAmount);
+      this.addEvent(
+        transactionEvents,
+        transactionDate,
+        signedAmount(transaction.type, transaction.amount),
+      );
       if (
         transaction.type === TransactionType.INCOME &&
         !transaction.loanId &&
