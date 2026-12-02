@@ -573,8 +573,10 @@ export class AllocationService {
    * - deletes the allocation batch.
    *
    * A deposit or repayment the user already removed by hand is skipped, because removing it
-   * already corrected the balance. A repayment paired with an income row belongs to that income
-   * and is left alone. Unallocated money of this batch that later expenses used stays spent.
+   * already corrected the balance. A sinking-fund deposit from a finished bill cycle is kept:
+   * marking the bill paid spent it and reset the fund. A repayment paired with an income row
+   * belongs to that income and is left alone. Unallocated money of this batch that later
+   * expenses used stays spent.
    */
   async undoAllocation(
     tx: Prisma.TransactionClient,
@@ -589,7 +591,12 @@ export class AllocationService {
             emergencyFundId: true,
             goalDeposit: { select: { id: true, goalId: true, amount: true } },
             sinkingFundDeposit: {
-              select: { id: true, sinkingFundId: true, amount: true },
+              select: {
+                id: true,
+                sinkingFundId: true,
+                amount: true,
+                createdAt: true,
+              },
             },
           },
         },
@@ -606,15 +613,8 @@ export class AllocationService {
           data: { savedAmount: { decrement: goalDeposit.amount } },
         });
       }
-      if (sinkingFundDeposit) {
-        await tx.sinkingFundDeposit.delete({
-          where: { id: sinkingFundDeposit.id },
-        });
-        await tx.sinkingFund.update({
-          where: { id: sinkingFundDeposit.sinkingFundId },
-          data: { savedAmount: { decrement: sinkingFundDeposit.amount } },
-        });
-      }
+      if (sinkingFundDeposit)
+        await this.undoSinkingFundDeposit(tx, sinkingFundDeposit);
       if (
         emergencyFundId &&
         (await tx.transaction.count({ where: { emergencyFundId } })) === 0
@@ -623,6 +623,36 @@ export class AllocationService {
     }
 
     await tx.allocationBatch.delete({ where: { id: batch.id } });
+  }
+
+  private async undoSinkingFundDeposit(
+    tx: Prisma.TransactionClient,
+    deposit: {
+      id: string;
+      sinkingFundId: string;
+      amount: Prisma.Decimal;
+      createdAt: Date;
+    },
+  ) {
+    const fund = await tx.sinkingFund.findUnique({
+      where: { id: deposit.sinkingFundId },
+      select: { savedAmount: true, cycleStartedAt: true },
+    });
+    if (!fund) return;
+    if (fund.cycleStartedAt && deposit.createdAt < fund.cycleStartedAt) return;
+
+    await tx.sinkingFundDeposit.delete({ where: { id: deposit.id } });
+    // A back-dated bill payment can start the cycle before the deposit, so never take back more
+    // than the fund holds.
+    const takeBack = Prisma.Decimal.min(
+      deposit.amount,
+      Prisma.Decimal.max(fund.savedAmount, 0),
+    );
+    if (takeBack.gt(0))
+      await tx.sinkingFund.update({
+        where: { id: deposit.sinkingFundId },
+        data: { savedAmount: { decrement: takeBack } },
+      });
   }
 
   async reconcileBook(

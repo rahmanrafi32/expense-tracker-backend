@@ -4,7 +4,14 @@ import { AllocationService } from './allocation.service';
 
 const decimal = (value: string) => new Prisma.Decimal(value);
 
-function setup(batch: unknown, linkedIncomeRows = 0) {
+const cycleStart = new Date('2026-11-01T00:00:00.000Z');
+const depositedAt = new Date('2026-12-02T11:00:00.000Z');
+
+function setup(
+  batch: unknown,
+  linkedIncomeRows = 0,
+  fund: unknown = { savedAmount: decimal('1500'), cycleStartedAt: cycleStart },
+) {
   const tx = {
     allocationBatch: {
       findUnique: jest.fn().mockResolvedValue(batch),
@@ -15,7 +22,10 @@ function setup(batch: unknown, linkedIncomeRows = 0) {
     goalDeposit: { delete: jest.fn().mockResolvedValue({}) },
     goal: { update: jest.fn().mockResolvedValue({}) },
     sinkingFundDeposit: { delete: jest.fn().mockResolvedValue({}) },
-    sinkingFund: { update: jest.fn().mockResolvedValue({}) },
+    sinkingFund: {
+      findUnique: jest.fn().mockResolvedValue(fund),
+      update: jest.fn().mockResolvedValue({}),
+    },
     emergencyFund: { delete: jest.fn().mockResolvedValue({}) },
     transaction: { count: jest.fn().mockResolvedValue(linkedIncomeRows) },
   };
@@ -43,6 +53,7 @@ const batch = {
         id: 'car-deposit',
         sinkingFundId: 'car',
         amount: decimal('1000'),
+        createdAt: depositedAt,
       },
     },
     {
@@ -86,6 +97,29 @@ describe('undoAllocation', () => {
     });
     expect(tx.allocationBatch.delete).toHaveBeenCalledWith({
       where: { id: 'batch' },
+    });
+  });
+
+  it('keeps a sinking-fund deposit from a bill cycle that was already paid', async () => {
+    // The bill was marked paid after the transfer: the fund reset to ৳0 for a new cycle.
+    const { tx, service, client } = setup(batch, 0, {
+      savedAmount: decimal('0'),
+      cycleStartedAt: new Date('2026-12-05T00:00:00.000Z'),
+    });
+    await service.undoAllocation(client, 'transfer-in');
+    expect(tx.sinkingFundDeposit.delete).not.toHaveBeenCalled();
+    expect(tx.sinkingFund.update).not.toHaveBeenCalled();
+  });
+
+  it('never takes more out of a sinking fund than it holds', async () => {
+    const { tx, service, client } = setup(batch, 0, {
+      savedAmount: decimal('300'),
+      cycleStartedAt: null,
+    });
+    await service.undoAllocation(client, 'transfer-in');
+    expect(tx.sinkingFund.update).toHaveBeenCalledWith({
+      where: { id: 'car' },
+      data: { savedAmount: { decrement: decimal('300') } },
     });
   });
 
