@@ -4,6 +4,7 @@ import {
   Post,
   Body,
   Param,
+  ParseUUIDPipe,
   Patch,
   Delete,
   Query,
@@ -58,6 +59,8 @@ export class TransactionController {
     @Query('year') year?: string,
     @Query('categoryId') categoryId?: string,
     @Query('paymentMethodId') paymentMethodId?: string,
+    @Query('walletId', new ParseUUIDPipe({ optional: true }))
+    walletId?: string,
   ) {
     return this.transactionService.findAllByBook(
       req.user.userId,
@@ -71,6 +74,7 @@ export class TransactionController {
       year ? parseInt(year, 10) : undefined,
       categoryId,
       paymentMethodId,
+      walletId,
     );
   }
 

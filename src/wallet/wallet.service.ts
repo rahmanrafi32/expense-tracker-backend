@@ -13,6 +13,7 @@ import { CreateWalletDto } from './dto/create-wallet.dto';
 import { UpdateWalletDto } from './dto/update-wallet.dto';
 import { WalletQueryDto } from './dto/wallet-query.dto';
 import { WalletList, WalletView } from './wallet.types';
+import { walletRowsWhere } from './wallet-rows';
 
 const walletSelect = {
   id: true,
@@ -480,19 +481,6 @@ export class WalletService {
     });
     if (!book) throw new NotFoundException(`Book ${bookId} not found`);
   }
-}
-
-/** The rows of a non-main wallet: its method, from the moment it started. */
-function walletRowsWhere(wallet: {
-  bookId: string;
-  paymentMethodId: string;
-  startsAt: Date | null;
-}): Prisma.TransactionWhereInput {
-  return {
-    bookId: wallet.bookId,
-    paymentMethodId: wallet.paymentMethodId,
-    date: { gte: wallet.startsAt ?? undefined },
-  };
 }
 
 function countRows(totals: readonly { _count?: { _all?: number } }[]) {

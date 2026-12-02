@@ -8,6 +8,12 @@ import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { assertWalletExistedOn } from '../wallet/wallet-dates';
+import {
+  mainWalletRowsWhere,
+  walletOfRow,
+  walletRowsWhere,
+} from '../wallet/wallet-rows';
+import { toTransferLeg, transferLegSelect } from '../transfer/transfer-leg';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
 import {
@@ -293,6 +299,7 @@ export class TransactionService {
     year?: number,
     categoryId?: string,
     paymentMethodId?: string,
+    walletId?: string,
   ) {
     const book = await this.prisma.book.findFirst({
       where: { id: bookId, userId },
@@ -303,12 +310,54 @@ export class TransactionService {
       throw new NotFoundException(`Book ${bookId} not found`);
     }
 
+    const wallets = await this.prisma.bookWallet.findMany({
+      where: { bookId },
+      select: {
+        id: true,
+        paymentMethodId: true,
+        isMain: true,
+        startsAt: true,
+        paymentMethod: { select: { name: true } },
+      },
+    });
+
     const where: Prisma.TransactionWhereInput = {
       bookId,
     };
 
-    if (type && type !== 'ALL') {
+    if (type === 'TRANSFER') {
+      where.type = {
+        in: [LedgerType.TRANSFER_OUT, LedgerType.TRANSFER_IN],
+      };
+    } else if (type && type !== 'ALL') {
       where.type = type as TransactionType;
+    }
+
+    if (walletId) {
+      // Exactly the rows behind the wallet's balance, so a wallet's history adds up to it.
+      const wallet = wallets.find((item) => item.id === walletId);
+      if (!wallet) {
+        throw new NotFoundException(`Wallet ${walletId} not found`);
+      }
+      where.AND = [
+        wallet.isMain
+          ? mainWalletRowsWhere(
+              bookId,
+              wallets.filter((item) => !item.isMain),
+            )
+          : walletRowsWhere({ ...wallet, bookId }),
+      ];
+    } else {
+      // A transfer between two wallets of this book is one row: its outgoing leg, which the app
+      // labels "City Bank → bKash". A wallet's own history shows its leg instead.
+      where.AND = [
+        {
+          NOT: {
+            type: LedgerType.TRANSFER_IN,
+            transfer: { is: { fromBookId: bookId, toBookId: bookId } },
+          },
+        },
+      ];
     }
 
     if (search) {
@@ -383,6 +432,8 @@ export class TransactionService {
           loan: { select: { id: true, personName: true, direction: true } },
           loanRepayment: { select: { id: true } },
           dps: { select: { id: true, bankName: true } },
+          transfer: { select: transferLegSelect },
+          transferFeeFor: { select: { id: true } },
         },
       }),
       this.prisma.transaction.groupBy({
@@ -407,12 +458,19 @@ export class TransactionService {
       totals.find((t) => t.type === 'EXPENSE')?._sum?.amount ?? 0;
 
     return {
-      data: transactions.map((transaction) => ({
-        ...transaction,
-        balanceAfterTransaction: balanceAfterTransactionById.get(
-          transaction.id,
-        ),
-      })),
+      data: transactions.map(({ transfer, ...transaction }) => {
+        const wallet = walletOfRow(wallets, transaction);
+        return {
+          ...transaction,
+          wallet: wallet
+            ? { id: wallet.id, name: wallet.paymentMethod.name }
+            : null,
+          transfer: transfer ? toTransferLeg(transfer, transaction.type) : null,
+          balanceAfterTransaction: balanceAfterTransactionById.get(
+            transaction.id,
+          ),
+        };
+      }),
       nextCursor,
       totalIncome,
       totalExpense,
