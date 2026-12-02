@@ -10,6 +10,11 @@ import { PrismaService } from '../database/prisma.service';
 import { CreateAllocationDto } from './dto/create-allocation.dto';
 import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense-frequency.constants';
 
+/** The built-in category of automatic emergency repayments. */
+const EMERGENCY_REPAYMENT_CATEGORY_ID = '21810011-c156-4f60-a772-768abd6e7566';
+/** The payment method of a repayment whose money came from no transaction (open issue D5). */
+const FALLBACK_REPAYMENT_METHOD_ID = 'a70e896c-f9a2-43b8-91c8-2fc537a264f2';
+
 @Injectable()
 export class AllocationService {
   constructor(private readonly prisma: PrismaService) {}
@@ -273,13 +278,17 @@ export class AllocationService {
       );
 
       if (emergencyAllocation.gt(0)) {
+        // The repayment stays in the wallet the money arrived in.
+        const repaymentMethodId = await this.repaymentMethodId(
+          tx,
+          sourceTransactionId,
+          transfer,
+        );
         const emergencyFund = await tx.emergencyFund.create({
           data: {
             bookId,
-            categoryId: '21810011-c156-4f60-a772-768abd6e7566',
-            paymentMethodId:
-              transfer?.paymentMethodId ??
-              'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+            categoryId: EMERGENCY_REPAYMENT_CATEGORY_ID,
+            paymentMethodId: repaymentMethodId,
             type: 'REPAYMENT',
             amount: emergencyAllocation,
             remark: 'Automatic emergency fund repayment',
@@ -305,8 +314,8 @@ export class AllocationService {
               amount: emergencyAllocation,
               remark: 'Emergency fund repayment',
               date: allocationDate,
-              categoryId: '21810011-c156-4f60-a772-768abd6e7566',
-              paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+              categoryId: EMERGENCY_REPAYMENT_CATEGORY_ID,
+              paymentMethodId: repaymentMethodId,
               emergencyFundId: emergencyFund.id,
             },
           });
@@ -513,6 +522,27 @@ export class AllocationService {
       }
       remaining = remaining.minus(consumed);
     }
+  }
+
+  /**
+   * The payment method of an automatic emergency repayment: the transfer's target wallet, else
+   * the method of the income being allocated. Money allocated with no source row (a manual
+   * allocation) keeps the built-in fallback method.
+   */
+  private async repaymentMethodId(
+    tx: Prisma.TransactionClient,
+    sourceTransactionId: string | undefined,
+    transfer: { paymentMethodId: string } | undefined,
+  ): Promise<string> {
+    if (transfer) return transfer.paymentMethodId;
+    if (sourceTransactionId) {
+      const source = await tx.transaction.findUnique({
+        where: { id: sourceTransactionId },
+        select: { paymentMethodId: true },
+      });
+      if (source?.paymentMethodId) return source.paymentMethodId;
+    }
+    return FALLBACK_REPAYMENT_METHOD_ID;
   }
 
   /**

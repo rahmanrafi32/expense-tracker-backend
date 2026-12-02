@@ -28,6 +28,7 @@ function setup() {
     },
     reserveAllocation: { create: jest.fn().mockResolvedValue({}) },
     transaction: {
+      findUnique: jest.fn().mockResolvedValue({ paymentMethodId: 'bkash-pm' }),
       create: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({ amount: decimal('0') }),
       delete: jest.fn().mockResolvedValue({}),
@@ -38,6 +39,7 @@ function setup() {
   const service = new AllocationService({} as PrismaService);
   return {
     tx,
+    service,
     allocate: (transfer?: { paymentMethodId: string }) =>
       service.allocate(
         tx as unknown as Prisma.TransactionClient,
@@ -52,15 +54,19 @@ function setup() {
 }
 
 describe('Allocating to emergency-fund debt', () => {
-  it('turns that part of income into a repayment, as before', async () => {
+  it('turns that part of income into a repayment in the wallet the income arrived in', async () => {
     const { tx, allocate } = setup();
     await allocate();
 
+    expect(tx.transaction.findUnique).toHaveBeenCalledWith({
+      where: { id: 'source' },
+      select: { paymentMethodId: true },
+    });
     expect(tx.emergencyFund.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         type: 'REPAYMENT',
         amount: decimal('2000'),
-        paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+        paymentMethodId: 'bkash-pm',
       }) as unknown,
     });
     expect(tx.transaction.create).toHaveBeenCalledWith({
@@ -68,6 +74,7 @@ describe('Allocating to emergency-fund debt', () => {
         type: 'INCOME',
         amount: decimal('2000'),
         emergencyFundId: 'repayment',
+        paymentMethodId: 'bkash-pm',
       }) as unknown,
     });
     expect(tx.transaction.update).toHaveBeenCalledWith({
@@ -77,6 +84,23 @@ describe('Allocating to emergency-fund debt', () => {
     });
     expect(tx.transaction.delete).toHaveBeenCalledWith({
       where: { id: 'source' },
+    });
+  });
+
+  it('keeps the built-in method for money allocated without a source row', async () => {
+    const { tx, service } = setup();
+    await service.allocate(
+      tx as unknown as Prisma.TransactionClient,
+      'ucb',
+      decimal('2000'),
+      date,
+      'Manual allocation',
+    );
+    expect(tx.transaction.findUnique).not.toHaveBeenCalled();
+    expect(tx.emergencyFund.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+      }) as unknown,
     });
   });
 
