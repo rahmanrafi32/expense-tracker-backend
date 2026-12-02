@@ -21,6 +21,7 @@ import { EmailNotificationModule } from './email-notification/email-notification
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { CronModule } from './cron/cron.module';
 import { AllocationModule } from './allocation/allocation.module';
+import { WalletModule } from './wallet/wallet.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -47,6 +48,7 @@ import { HealthController } from './health/health.controller';
     CloudinaryModule,
     CronModule,
     AllocationModule,
+    WalletModule,
   ],
   controllers: [HealthController],
   providers: [],
