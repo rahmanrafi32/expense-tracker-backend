@@ -10,8 +10,13 @@ model Transaction {
   categoryId String?
   category   Category? @relation(fields: [categoryId], references: [id])
 
+  /// Old rows only: new rows record a wallet instead.
   paymentMethodId String?
   paymentMethod   PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+
+  /// The wallet the row is in. Null means the book's main wallet (history from before wallets).
+  walletId String?
+  wallet   BookWallet? @relation("WalletRows", fields: [walletId], references: [id], onDelete: NoAction)
 
   emergencyFundId String?        @unique
   emergencyFund   EmergencyFund? @relation("EmergencyFundTransaction", fields: [emergencyFundId], references: [id], onDelete: SetNull)
@@ -42,6 +47,7 @@ model Transaction {
   @@index([loanId])
   @@index([dpsId])
   @@index([transferId])
+  @@index([walletId])
 }
 
 /// INCOME and EXPENSE are ordinary cash flow. The other types move the balance but are never

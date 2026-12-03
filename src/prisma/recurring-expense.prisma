@@ -4,8 +4,12 @@ model ReccuringExpenses {
   book            Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
   name            String
   amount          Decimal          @db.Decimal(14, 2)
+  /// Old bills only: new bills record a wallet instead.
   paymentMethodId String?
   paymentMethod   PaymentMethod?   @relation("RecurringExpensePaymentMethod", fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  /// The wallet a payment is taken from. Null means the book's main wallet.
+  walletId        String?
+  wallet          BookWallet?      @relation("RecurringExpenseWallet", fields: [walletId], references: [id], onDelete: SetNull)
   categoryId      String?
   category        Category?        @relation("RecurringExpenseCategory", fields: [categoryId], references: [id], onDelete: SetNull)
   frequency       ExpenseFrequency

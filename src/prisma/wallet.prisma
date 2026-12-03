@@ -7,31 +7,41 @@ enum WalletKind {
   OTHER
 }
 
-/// A payment method the user added to a book as a wallet (City Bank, bKash, Cash, ...).
+/// A place the book's money is kept (City Bank, bKash, Cash, ...). Rows name their wallet in
+/// `Transaction.walletId`; rows without one (history from before wallets) are in the main wallet.
 /// Balances are never stored; they are derived from the book's transactions.
 model BookWallet {
-  id                   String        @id @default(uuid())
+  id                   String              @id @default(uuid())
   bookId               String
-  book                 Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  book                 Book                @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  /// The wallet's own name, per book.
+  name                 String
+  /// The payment method the wallet was added as. Becomes optional once new wallets stop
+  /// creating one (B25).
   paymentMethodId      String
-  paymentMethod        PaymentMethod @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
+  paymentMethod        PaymentMethod       @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
   /// Bank account, mobile financial service (bKash, Nagad), cash or other. Per book.
-  kind                 WalletKind    @default(OTHER)
+  kind                 WalletKind          @default(OTHER)
   /// The account the book already was. It holds every row not taken by another wallet,
   /// including all history from before wallets. One per book, enforced by the service.
-  isMain               Boolean       @default(false)
+  isMain               Boolean             @default(false)
   /// Pre-selected in forms for this book. At most one per book, enforced by the service.
-  isDefault            Boolean       @default(false)
-  sortOrder            Int           @default(0)
-  /// When a non-main wallet started. Rows with its method dated before this belong to the
-  /// main wallet. Null for the main wallet.
+  isDefault            Boolean             @default(false)
+  sortOrder            Int                 @default(0)
+  /// When a non-main wallet started; rows can't be put in it before this. Null for the main
+  /// wallet.
   startsAt             DateTime?
   /// The OPENING_BALANCE row recording money this wallet brought into the book.
-  openingTransactionId String?       @unique
-  openingTransaction   Transaction?  @relation("WalletOpening", fields: [openingTransactionId], references: [id], onDelete: SetNull)
+  openingTransactionId String?             @unique
+  openingTransaction   Transaction?        @relation("WalletOpening", fields: [openingTransactionId], references: [id], onDelete: SetNull)
   archivedAt           DateTime?
-  createdAt            DateTime      @default(now())
-  updatedAt            DateTime      @updatedAt
+  rows                 Transaction[]       @relation("WalletRows")
+  recurringExpenses    ReccuringExpenses[] @relation("RecurringExpenseWallet")
+  emergencyEntries     EmergencyFund[]     @relation("EmergencyFundWallet")
+  transfersOut         Transfer[]          @relation("TransferFromWallet")
+  transfersIn          Transfer[]          @relation("TransferToWallet")
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 
   @@unique([bookId, paymentMethodId])
   @@index([bookId])

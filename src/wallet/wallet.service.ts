@@ -90,7 +90,7 @@ export class WalletService {
         id: dto.paymentMethodId,
         OR: [{ userId }, { userId: null, isDefault: true }],
       },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!paymentMethod) {
       throw new NotFoundException(
@@ -160,6 +160,7 @@ export class WalletService {
         data: {
           id: dto.id,
           bookId: dto.bookId,
+          name: paymentMethod.name,
           paymentMethodId: paymentMethod.id,
           kind: dto.kind,
           isMain,
@@ -409,6 +410,12 @@ export class WalletService {
         );
       }
 
+      // The opening row goes first: it names the wallet, which can't be deleted under it.
+      if (wallet.openingTransactionId) {
+        await tx.transaction.delete({
+          where: { id: wallet.openingTransactionId },
+        });
+      }
       await tx.bookWallet.delete({ where: { id } });
       if (wallet.isDefault) {
         await tx.bookWallet.updateMany({
@@ -417,9 +424,6 @@ export class WalletService {
         });
       }
       if (wallet.openingTransactionId) {
-        await tx.transaction.delete({
-          where: { id: wallet.openingTransactionId },
-        });
         await this.balance.updateBookBalance(tx, wallet.bookId);
       }
     });

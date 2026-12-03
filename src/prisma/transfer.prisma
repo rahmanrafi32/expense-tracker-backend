@@ -9,6 +9,9 @@ model Transfer {
   fromBook            Book?         @relation("TransferFromBook", fields: [fromBookId], references: [id], onDelete: SetNull)
   /// The source book's name, kept when that book is deleted.
   deletedFromBookName String?
+  /// Null after the source book (and so its wallet) is deleted.
+  fromWalletId        String?
+  fromWallet          BookWallet?   @relation("TransferFromWallet", fields: [fromWalletId], references: [id], onDelete: SetNull)
   fromPaymentMethodId String
   fromPaymentMethod   PaymentMethod @relation("TransferFromMethod", fields: [fromPaymentMethodId], references: [id], onDelete: NoAction)
   /// Null after the target book is deleted; the source book keeps its leg.
@@ -16,6 +19,9 @@ model Transfer {
   toBook              Book?         @relation("TransferToBook", fields: [toBookId], references: [id], onDelete: SetNull)
   /// The target book's name, kept when that book is deleted.
   deletedToBookName   String?
+  /// Null after the target book (and so its wallet) is deleted.
+  toWalletId          String?
+  toWallet            BookWallet?   @relation("TransferToWallet", fields: [toWalletId], references: [id], onDelete: SetNull)
   toPaymentMethodId   String
   toPaymentMethod     PaymentMethod @relation("TransferToMethod", fields: [toPaymentMethodId], references: [id], onDelete: NoAction)
   amount              Decimal       @db.Decimal(14, 2)
