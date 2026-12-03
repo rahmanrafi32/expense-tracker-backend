@@ -343,7 +343,7 @@ export class TransactionService {
       select: {
         id: true,
         isMain: true,
-        paymentMethod: { select: { name: true } },
+        name: true,
       },
     });
 
@@ -481,9 +481,7 @@ export class TransactionService {
         const wallet = walletOfRow(wallets, transaction);
         return {
           ...transaction,
-          wallet: wallet
-            ? { id: wallet.id, name: wallet.paymentMethod.name }
-            : null,
+          wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
           transfer: transfer ? toTransferLeg(transfer, transaction.type) : null,
           balanceAfterTransaction: balanceAfterTransactionById.get(
             transaction.id,

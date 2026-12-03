@@ -36,7 +36,7 @@ const ucbBook: Book = {
 
 type Wallet = {
   archivedAt: Date | null;
-  paymentMethod: { name: string };
+  name: string;
 };
 const names: Record<string, string> = {
   [CITY]: 'City Bank',
@@ -87,7 +87,7 @@ function setup({
             return Promise.resolve(
               method in wallets
                 ? wallets[method]
-                : { archivedAt: null, paymentMethod: { name: names[method] } },
+                : { archivedAt: null, name: names[method] },
             );
           },
         ),
@@ -319,7 +319,7 @@ describe('POST /transfers', () => {
     ['not a wallet', null, "isn't a wallet in Expense"],
     [
       'archived',
-      { archivedAt: new Date(), paymentMethod: { name: 'bKash' } },
+      { archivedAt: new Date(), name: 'bKash' },
       'bKash is archived in Expense',
     ],
   ])('rejects a side that is %s', async (_, wallet, message) => {
@@ -333,7 +333,7 @@ describe('POST /transfers', () => {
       startedLater: {
         startsAt: new Date('2026-12-02T12:00:00.000Z'),
         archivedAt: null,
-        paymentMethod: { name: 'bKash' },
+        name: 'bKash',
       },
     });
     await expect(service.create('user', sameBook)).rejects.toThrow(
@@ -349,7 +349,7 @@ describe('POST /transfers', () => {
       startedLater: {
         startsAt,
         archivedAt: null,
-        paymentMethod: { name: 'bKash' },
+        name: 'bKash',
       },
     });
     await service.create('user', sameBook);

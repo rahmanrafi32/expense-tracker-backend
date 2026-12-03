@@ -135,4 +135,15 @@ describe('WalletService.remove', () => {
     expect(last.tx.transaction.delete).not.toHaveBeenCalled();
     expect(last.balance.updateBookBalance).not.toHaveBeenCalled();
   });
+
+  it('keeps the last main wallet while the book has transactions', async () => {
+    const { tx, service } = setup(main(), { wallets: 1, rows: 3 });
+    await expect(service.remove('user', 'city')).rejects.toThrow(
+      'The main wallet holds this book’s transactions, so it can’t be deleted. Rename it instead',
+    );
+    expect(tx.transaction.count).toHaveBeenCalledWith({
+      where: { bookId: 'book' },
+    });
+    expect(tx.bookWallet.delete).not.toHaveBeenCalled();
+  });
 });

@@ -16,10 +16,10 @@ model BookWallet {
   book                 Book                @relation(fields: [bookId], references: [id], onDelete: Cascade)
   /// The wallet's own name, per book.
   name                 String
-  /// The payment method the wallet was added as. Becomes optional once new wallets stop
-  /// creating one (B25).
-  paymentMethodId      String
-  paymentMethod        PaymentMethod       @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
+  /// The payment method a wallet made before wallets had their own names was added as.
+  /// Kept for old data; new wallets have none.
+  paymentMethodId      String?
+  paymentMethod        PaymentMethod?      @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
   /// Bank account, mobile financial service (bKash, Nagad), cash or other. Per book.
   kind                 WalletKind          @default(OTHER)
   /// The account the book already was. It holds every row not taken by another wallet,

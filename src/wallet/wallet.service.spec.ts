@@ -40,7 +40,7 @@ function wallet(
     startsAt: fields.startsAt ?? null,
     archivedAt: fields.archivedAt ?? null,
     openingTransactionId: opening ? `${id}-opening` : null,
-    paymentMethod: { name },
+    name,
     openingTransaction: opening
       ? { amount: new Prisma.Decimal(opening) }
       : null,

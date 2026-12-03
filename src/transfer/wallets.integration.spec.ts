@@ -558,4 +558,70 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
       );
     });
   });
+
+  it('adds wallets by name with no payment method, and renames them in one book only', async () => {
+    const methodsBefore = await prisma.paymentMethod.count();
+    const expense = await newBook('Named');
+    const other = await newBook('Other named');
+    const city = await services.wallets.create(userId, {
+      bookId: expense,
+      name: 'City Bank',
+      kind: 'BANK',
+    });
+    const pocket = await services.wallets.create(userId, {
+      bookId: expense,
+      name: 'Cash',
+      kind: 'CASH',
+      openingBalance: '300.00',
+    });
+    await services.wallets.create(userId, { bookId: other, name: 'Cash' });
+    expect(await prisma.paymentMethod.count()).toBe(methodsBefore);
+    expect([city.paymentMethodId, pocket.paymentMethodId]).toEqual([
+      null,
+      null,
+    ]);
+    expect(await balances(expense)).toEqual({
+      total: '300.00',
+      'City Bank': '0.00',
+      Cash: '300.00',
+    });
+
+    await expect(
+      services.wallets.create(userId, { bookId: expense, name: 'city bank' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    await services.wallets.update(userId, pocket.id, { name: 'Pocket cash' });
+    expect(
+      (await services.wallets.findAll(userId, { bookId: expense })).wallets.map(
+        (wallet) => wallet.name,
+      ),
+    ).toEqual(['City Bank', 'Pocket cash']);
+    expect(
+      (await services.wallets.findAll(userId, { bookId: other })).wallets.map(
+        (wallet) => wallet.name,
+      ),
+    ).toEqual(['Cash']);
+    await expect(
+      services.wallets.update(userId, pocket.id, { name: 'CITY BANK' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // The main wallet stays while the book has rows, even once it is the last wallet.
+    await services.wallets.remove(userId, pocket.id);
+    await prisma.transaction.create({
+      data: {
+        bookId: expense,
+        type: TransactionType.EXPENSE,
+        amount: '40.00',
+        date: new Date(),
+      },
+    });
+    await expect(services.wallets.remove(userId, city.id)).rejects.toThrow(
+      'The main wallet holds this book’s transactions',
+    );
+    await prisma.transaction.deleteMany({ where: { bookId: expense } });
+    await services.wallets.remove(userId, city.id);
+    expect(await prisma.bookWallet.count({ where: { bookId: expense } })).toBe(
+      0,
+    );
+  });
 });

@@ -1,11 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { WalletKind } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsNotEmpty,
   IsOptional,
+  IsString,
   IsUUID,
   Matches,
+  MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateWalletDto {
@@ -22,9 +27,29 @@ export class CreateWalletDto {
   @IsUUID()
   bookId: string;
 
-  @ApiProperty({ example: '00000000-0000-4000-8000-000000000000' })
+  @ApiPropertyOptional({
+    example: 'City Bank',
+    description:
+      'The wallet’s name, unique in the book (any case). Required unless the deprecated paymentMethodId is sent.',
+  })
+  @ValidateIf((dto: CreateWalletDto) => dto.paymentMethodId === undefined)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'Enter the wallet’s name' })
+  @MaxLength(50)
+  name?: string;
+
+  @ApiPropertyOptional({
+    example: '00000000-0000-4000-8000-000000000000',
+    deprecated: true,
+    description:
+      'Deprecated: adds an existing payment method as the wallet, named after it. Send name instead.',
+  })
+  @IsOptional()
   @IsUUID()
-  paymentMethodId: string;
+  paymentMethodId?: string;
 
   @ApiPropertyOptional({
     enum: WalletKind,

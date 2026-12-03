@@ -25,7 +25,7 @@ const walletSelect = {
   startsAt: true,
   archivedAt: true,
   openingTransactionId: true,
-  paymentMethod: { select: { name: true } },
+  name: true,
   openingTransaction: { select: { amount: true } },
 } satisfies Prisma.BookWalletSelect;
 
@@ -41,7 +41,8 @@ export class WalletService {
   ) {}
 
   /**
-   * Adds a payment method to a book as a wallet. The book's first wallet becomes its main
+   * Adds a wallet to a book by name (the deprecated `paymentMethodId` adds that method as the
+   * wallet, named after it). Names are unique in the book, any case. The book's first wallet becomes its main
    * wallet: it is the account the book already was, so it keeps all history and takes no
    * opening balance. A later wallet starts now, and the money already in it is recorded as one
    * OPENING_BALANCE row. Retrying with the same client `id` returns the wallet already created.
@@ -85,18 +86,22 @@ export class WalletService {
   private async insert(userId: string, dto: CreateWalletDto) {
     const openingBalance = new Prisma.Decimal(dto.openingBalance ?? 0);
 
-    const paymentMethod = await this.prisma.paymentMethod.findFirst({
-      where: {
-        id: dto.paymentMethodId,
-        OR: [{ userId }, { userId: null, isDefault: true }],
-      },
-      select: { id: true, name: true },
-    });
-    if (!paymentMethod) {
+    const paymentMethod = dto.paymentMethodId
+      ? await this.prisma.paymentMethod.findFirst({
+          where: {
+            id: dto.paymentMethodId,
+            OR: [{ userId }, { userId: null, isDefault: true }],
+          },
+          select: { id: true, name: true },
+        })
+      : null;
+    if (dto.paymentMethodId && !paymentMethod) {
       throw new NotFoundException(
         `Payment method ${dto.paymentMethodId} not found`,
       );
     }
+    const name = dto.name ?? paymentMethod?.name;
+    if (!name) throw new BadRequestException('Enter the wallet’s name');
 
     const walletId = await this.prisma.$transaction(async (tx) => {
       // Locking the book makes "is this the first wallet?" and the duplicate check safe
@@ -112,18 +117,24 @@ export class WalletService {
 
       const existing = await tx.bookWallet.findMany({
         where: { bookId: dto.bookId },
-        select: { id: true, paymentMethodId: true, sortOrder: true },
+        select: {
+          id: true,
+          name: true,
+          paymentMethodId: true,
+          sortOrder: true,
+        },
       });
       const duplicate = existing.find(
-        (wallet) => wallet.paymentMethodId === paymentMethod.id,
+        (wallet) =>
+          sameName(wallet.name, name) ||
+          (paymentMethod !== null &&
+            wallet.paymentMethodId === paymentMethod.id),
       );
       // A copy of this create sent at the same time got the lock first: return its wallet.
       if (duplicate && dto.id !== undefined && duplicate.id === dto.id)
         return duplicate.id;
       if (duplicate) {
-        throw new ConflictException(
-          'This payment method is already a wallet in this book',
-        );
+        throw new ConflictException(alreadyAWallet(duplicate.name));
       }
 
       const isMain = existing.length === 0;
@@ -146,8 +157,8 @@ export class WalletService {
         data: {
           id: dto.id,
           bookId: dto.bookId,
-          name: paymentMethod.name,
-          paymentMethodId: paymentMethod.id,
+          name,
+          paymentMethodId: paymentMethod?.id ?? null,
           kind: dto.kind,
           isMain,
           isDefault,
@@ -166,7 +177,7 @@ export class WalletService {
             type: TransactionType.OPENING_BALANCE,
             amount: openingBalance,
             date: startsAt,
-            paymentMethodId: paymentMethod.id,
+            paymentMethodId: paymentMethod?.id ?? null,
             walletId: wallet.id,
           },
           select: { id: true },
@@ -244,7 +255,7 @@ export class WalletService {
     };
   }
 
-  /** Changes a wallet's kind, default, order, archived state or opening balance. */
+  /** Changes a wallet's name, kind, default, order, archived state or opening balance. */
   async update(
     userId: string,
     id: string,
@@ -273,6 +284,16 @@ export class WalletService {
         },
       });
       const archived = dto.archived ?? wallet.archivedAt !== null;
+
+      if (dto.name !== undefined) {
+        const name = dto.name;
+        const others = await tx.bookWallet.findMany({
+          where: { bookId: wallet.bookId, id: { not: id } },
+          select: { name: true },
+        });
+        const taken = others.find((other) => sameName(other.name, name));
+        if (taken) throw new ConflictException(alreadyAWallet(taken.name));
+      }
 
       if (dto.openingBalance !== undefined) {
         if (wallet.isMain || !wallet.startsAt) {
@@ -343,6 +364,7 @@ export class WalletService {
       await tx.bookWallet.update({
         where: { id },
         data: {
+          name: dto.name,
           kind: dto.kind,
           isDefault,
           sortOrder: dto.sortOrder,
@@ -362,8 +384,8 @@ export class WalletService {
   /**
    * Removes a wallet. A non-main wallet can go only while nothing but its opening balance was
    * recorded in it (otherwise it is archived instead); its opening row goes with it. The main
-   * wallet can go only when it is the book's last wallet, which turns wallets off for the book.
-   * No other transaction is touched.
+   * wallet can go only when it is the book's last wallet and the book has no transactions: every
+   * book with money in it keeps a main wallet. No other transaction is touched.
    */
   async remove(userId: string, id: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
@@ -393,6 +415,14 @@ export class WalletService {
         if (wallets > 1) {
           throw new BadRequestException(
             'The main wallet can only be deleted after every other wallet in the book',
+          );
+        }
+        const rows = await tx.transaction.count({
+          where: { bookId: wallet.bookId },
+        });
+        if (rows > 0) {
+          throw new BadRequestException(
+            'The main wallet holds this book’s transactions, so it can’t be deleted. Rename it instead',
           );
         }
         await tx.bookWallet.delete({ where: { id } });
@@ -438,7 +468,7 @@ export class WalletService {
     wallet: {
       id: string;
       bookId: string;
-      paymentMethodId: string;
+      paymentMethodId: string | null;
       startsAt: Date;
       openingTransactionId: string | null;
       amount: Prisma.Decimal;
@@ -498,6 +528,15 @@ export class WalletService {
   }
 }
 
+/** Whether two wallet names are the same, ignoring case and surrounding spaces. */
+function sameName(a: string, b: string) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function alreadyAWallet(name: string) {
+  return `${name} is already a wallet in this book`;
+}
+
 function countRows(totals: readonly { _count?: { _all?: number } }[]) {
   return totals.reduce((count, total) => count + (total._count?._all ?? 0), 0);
 }
@@ -510,7 +549,7 @@ function toView(
   return {
     id: wallet.id,
     paymentMethodId: wallet.paymentMethodId,
-    name: wallet.paymentMethod.name,
+    name: wallet.name,
     kind: wallet.kind,
     balance: balance.toFixed(2),
     isMain: wallet.isMain,

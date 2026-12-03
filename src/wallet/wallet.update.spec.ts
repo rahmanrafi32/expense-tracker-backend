@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
@@ -49,6 +53,8 @@ function setup(wallet: Wallet | null, balance = '0') {
         .fn()
         .mockResolvedValue(wallet ? { bookId: wallet.bookId } : null),
       findUniqueOrThrow: jest.fn().mockResolvedValue(wallet),
+      // The book's other wallets, for the name check.
+      findMany: jest.fn().mockResolvedValue([{ name: 'City Bank' }]),
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -91,6 +97,29 @@ describe('WalletService.update', () => {
     await expect(
       service.update('user', 'bkash', { sortOrder: 1 }),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  describe('rename', () => {
+    it('renames the wallet in this book only', async () => {
+      const { tx, service } = setup(main());
+      await service.update('user', 'city', { name: 'Salary account' });
+
+      expect(tx.bookWallet.findMany).toHaveBeenCalledWith({
+        where: { bookId: 'book', id: { not: 'city' } },
+        select: { name: true },
+      });
+      expect(walletUpdate(tx)?.name).toBe('Salary account');
+    });
+
+    it('refuses a name another wallet in the book has, in any case', async () => {
+      const { tx, service } = setup(bkash());
+      await expect(
+        service.update('user', 'bkash', { name: 'city bank' }),
+      ).rejects.toEqual(
+        new ConflictException('City Bank is already a wallet in this book'),
+      );
+      expect(tx.bookWallet.update).not.toHaveBeenCalled();
+    });
   });
 
   it('changes the sort order', async () => {

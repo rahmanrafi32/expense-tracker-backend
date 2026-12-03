@@ -58,7 +58,7 @@ export async function assertWalletTakesRow(
       id: true,
       startsAt: true,
       archivedAt: true,
-      paymentMethod: { select: { name: true } },
+      name: true,
     },
   });
   if (!wallet?.startsAt) return { date: row.date, walletId: null };
@@ -66,7 +66,7 @@ export async function assertWalletTakesRow(
   const startsAt = wallet.startsAt;
   const inWallet = (date: Date) => date >= startsAt;
   const sameMethod = previous?.paymentMethodId === row.paymentMethodId;
-  const name = wallet.paymentMethod.name;
+  const name = wallet.name;
 
   let date = row.date;
   if (!inWallet(date)) {

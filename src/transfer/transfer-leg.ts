@@ -12,6 +12,8 @@ export const transferLegSelect = {
   toBook: { select: { name: true } },
   fromPaymentMethod: { select: { name: true } },
   toPaymentMethod: { select: { name: true } },
+  fromWallet: { select: { name: true } },
+  toWallet: { select: { name: true } },
 } satisfies Prisma.TransferSelect;
 
 type TransferOfLeg = Prisma.TransferGetPayload<{
@@ -40,9 +42,10 @@ export function toTransferLeg(
     otherBookName: incoming
       ? (transfer.fromBook?.name ?? transfer.deletedFromBookName ?? '')
       : (transfer.toBook?.name ?? transfer.deletedToBookName ?? ''),
+    // The other side's wallet name; its method's once that side's book was deleted.
     otherPaymentMethodName: incoming
-      ? transfer.fromPaymentMethod.name
-      : transfer.toPaymentMethod.name,
+      ? (transfer.fromWallet?.name ?? transfer.fromPaymentMethod.name)
+      : (transfer.toWallet?.name ?? transfer.toPaymentMethod.name),
     fee: transfer.fee.toFixed(2),
   };
 }

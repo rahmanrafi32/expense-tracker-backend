@@ -8,7 +8,7 @@ const bkash = {
   id: 'bkash-wallet',
   startsAt,
   archivedAt: null as Date | null,
-  paymentMethod: { name: 'bKash' },
+  name: 'bKash',
 };
 const archived = { ...bkash, archivedAt: new Date('2026-12-10T00:00:00Z') };
 
@@ -49,7 +49,7 @@ describe('assertWalletTakesRow', () => {
         id: true,
         startsAt: true,
         archivedAt: true,
-        paymentMethod: { select: { name: true } },
+        name: true,
       },
     });
   });

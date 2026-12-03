@@ -1,7 +1,11 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { WalletKind } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsNotEmpty,
+  IsString,
+  MaxLength,
   IsEnum,
   IsInt,
   IsOptional,
@@ -11,6 +15,19 @@ import {
 } from 'class-validator';
 
 export class UpdateWalletDto {
+  @ApiPropertyOptional({
+    example: 'Pocket cash',
+    description: 'Renames the wallet in this book only. Unique in the book',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'Enter the wallet’s name' })
+  @MaxLength(50)
+  name?: string;
+
   @ApiPropertyOptional({
     enum: WalletKind,
     description: 'Bank account, mobile financial service, cash or other',

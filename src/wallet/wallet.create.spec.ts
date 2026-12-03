@@ -15,7 +15,12 @@ const BOOK = '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a';
 const BKASH = '99348009-2d8d-4617-b56a-2871ec12b13d';
 const VIEW = { id: 'wallet' } as WalletView;
 
-type Existing = { id?: string; paymentMethodId: string; sortOrder: number };
+type Existing = {
+  id?: string;
+  name: string;
+  paymentMethodId: string | null;
+  sortOrder: number;
+};
 
 function setup({
   existing = [],
@@ -36,7 +41,9 @@ function setup({
   };
   const prisma = {
     paymentMethod: {
-      findFirst: jest.fn().mockResolvedValue(method ? { id: BKASH } : null),
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(method ? { id: BKASH, name: 'bKash' } : null),
     },
     bookWallet: { findFirst: jest.fn(), count: jest.fn() },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) =>
@@ -54,9 +61,14 @@ function setup({
 
 const dto = (fields: Partial<CreateWalletDto> = {}): CreateWalletDto => ({
   bookId: BOOK,
-  paymentMethodId: BKASH,
+  name: 'bKash',
   ...fields,
 });
+const city: Existing = {
+  name: 'City Bank',
+  paymentMethodId: null,
+  sortOrder: 0,
+};
 
 describe('WalletService.create', () => {
   beforeEach(() => {
@@ -66,7 +78,7 @@ describe('WalletService.create', () => {
   afterEach(() => jest.useRealTimers());
 
   it("makes the book's first wallet its main and default wallet, with no opening row", async () => {
-    const { tx, balance, service, findOne } = setup();
+    const { tx, prisma, balance, service, findOne } = setup();
 
     await expect(service.create('user', dto())).resolves.toBe(VIEW);
 
@@ -74,18 +86,21 @@ describe('WalletService.create', () => {
       data: {
         id: undefined,
         bookId: BOOK,
-        paymentMethodId: BKASH,
+        name: 'bKash',
+        paymentMethodId: null,
+        kind: undefined,
         isMain: true,
         isDefault: true,
         sortOrder: 0,
         startsAt: null,
-        openingTransactionId: undefined,
       },
       select: { id: true },
     });
     expect(tx.transaction.create).not.toHaveBeenCalled();
     expect(balance.updateBookBalance).not.toHaveBeenCalled();
     expect(findOne).toHaveBeenCalledWith('user', 'wallet');
+    // Added by name: no payment method is looked up or created.
+    expect(prisma.paymentMethod.findFirst).not.toHaveBeenCalled();
   });
 
   it('stores the kind chosen for the wallet', async () => {
@@ -111,7 +126,7 @@ describe('WalletService.create', () => {
 
   it('starts a later wallet now and records its opening balance as one neutral row', async () => {
     const { tx, balance, service } = setup({
-      existing: [{ paymentMethodId: 'city', sortOrder: 0 }],
+      existing: [city],
     });
 
     await service.create('user', dto({ openingBalance: '200.50' }));
@@ -122,7 +137,7 @@ describe('WalletService.create', () => {
         type: 'OPENING_BALANCE',
         amount: new Prisma.Decimal('200.50'),
         date: NOW,
-        paymentMethodId: BKASH,
+        paymentMethodId: null,
         walletId: 'wallet',
       },
       select: { id: true },
@@ -147,7 +162,7 @@ describe('WalletService.create', () => {
 
   it('writes no opening row for a later wallet that starts empty', async () => {
     const { tx, balance, service } = setup({
-      existing: [{ paymentMethodId: 'city', sortOrder: 0 }],
+      existing: [city],
     });
 
     await service.create('user', dto({ openingBalance: '0' }));
@@ -163,7 +178,7 @@ describe('WalletService.create', () => {
 
   it('moves the default to a new wallet added as default', async () => {
     const { tx, service } = setup({
-      existing: [{ paymentMethodId: 'city', sortOrder: 0 }],
+      existing: [city],
     });
 
     await service.create('user', dto({ isDefault: true }));
@@ -179,20 +194,53 @@ describe('WalletService.create', () => {
     );
   });
 
-  it('rejects a payment method that is already a wallet in the book', async () => {
+  it('rejects a name already used by a wallet in the book, in any case', async () => {
     const { tx, service } = setup({
-      existing: [{ paymentMethodId: BKASH, sortOrder: 0 }],
+      existing: [city, { name: 'bKash', paymentMethodId: null, sortOrder: 1 }],
     });
 
-    await expect(service.create('user', dto())).rejects.toBeInstanceOf(
-      ConflictException,
+    await expect(
+      service.create('user', dto({ name: 'BKASH' })),
+    ).rejects.toEqual(
+      new ConflictException('bKash is already a wallet in this book'),
     );
+    expect(tx.bookWallet.create).not.toHaveBeenCalled();
+  });
+
+  it('still adds a payment method as a wallet named after it (deprecated)', async () => {
+    const { tx, service } = setup({ existing: [city] });
+
+    await service.create(
+      'user',
+      dto({ name: undefined, paymentMethodId: BKASH }),
+    );
+
+    expect(tx.bookWallet.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          name: 'bKash',
+          paymentMethodId: BKASH,
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('rejects a payment method that is already a wallet in the book (deprecated)', async () => {
+    const { tx, service } = setup({
+      existing: [{ name: 'Mobile', paymentMethodId: BKASH, sortOrder: 0 }],
+    });
+
+    await expect(
+      service.create('user', dto({ name: undefined, paymentMethodId: BKASH })),
+    ).rejects.toBeInstanceOf(ConflictException);
     expect(tx.bookWallet.create).not.toHaveBeenCalled();
   });
 
   it('returns the wallet of a copy of the same create that got the book lock first', async () => {
     const { tx, service, findOne } = setup({
-      existing: [{ id: 'client-id', paymentMethodId: BKASH, sortOrder: 0 }],
+      existing: [
+        { id: 'client-id', name: 'bKash', paymentMethodId: null, sortOrder: 0 },
+      ],
     });
 
     await service.create('user', dto({ id: 'client-id' }));
@@ -210,9 +258,9 @@ describe('WalletService.create', () => {
     expect(noBook.tx.bookWallet.create).not.toHaveBeenCalled();
 
     const noMethod = setup({ method: false });
-    await expect(noMethod.service.create('user', dto())).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
+    await expect(
+      noMethod.service.create('user', dto({ paymentMethodId: BKASH })),
+    ).rejects.toBeInstanceOf(NotFoundException);
     expect(noMethod.prisma.$transaction).not.toHaveBeenCalled();
   });
 

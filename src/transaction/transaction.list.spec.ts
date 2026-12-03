@@ -6,8 +6,8 @@ import { PrismaService } from '../database/prisma.service';
 import { TransactionService } from './transaction.service';
 
 const WALLETS = [
-  { id: 'city', isMain: true, paymentMethod: { name: 'City Bank' } },
-  { id: 'bkash', isMain: false, paymentMethod: { name: 'bKash' } },
+  { id: 'city', isMain: true, name: 'City Bank' },
+  { id: 'bkash', isMain: false, name: 'bKash' },
 ];
 
 const topUp = {

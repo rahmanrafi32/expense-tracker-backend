@@ -3,7 +3,8 @@ import { WalletKind } from '@prisma/client';
 /** One wallet of a book, as the API returns it. Amounts are strings with 2 decimals. */
 export type WalletView = {
   id: string;
-  paymentMethodId: string;
+  /** The payment method an older wallet was added as; null for wallets added by name. */
+  paymentMethodId: string | null;
   name: string;
   kind: WalletKind;
   balance: string;

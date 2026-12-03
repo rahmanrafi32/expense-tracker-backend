@@ -199,7 +199,7 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
 describe('Rows dated before their wallet started', () => {
   const bkash = {
     startsAt: new Date('2026-12-02T08:30:00.000Z'),
-    paymentMethod: { name: 'bKash' },
+    name: 'bKash',
   };
   const stored = {
     id: 'transaction',

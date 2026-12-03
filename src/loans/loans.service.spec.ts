@@ -229,7 +229,7 @@ describe('LoansService', () => {
     const { service, tx } = setup();
     tx.bookWallet.findFirst.mockResolvedValue({
       startsAt: new Date('2026-11-16T12:00:00.000Z'),
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await expect(
       service.repay('user', 'loan', {
@@ -257,7 +257,7 @@ describe('LoansService', () => {
     tx.bookWallet.findFirst.mockResolvedValue({
       startsAt,
       archivedAt: null,
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await service.repay('user', 'loan', payment);
     expect(tx.transaction.create).toHaveBeenCalledWith({

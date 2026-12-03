@@ -42,7 +42,7 @@ describe('Marking a bill paid with wallets', () => {
     const { tx, service } = setup({
       startsAt: new Date('2026-11-01T00:00:00Z'),
       archivedAt: new Date('2026-11-20T00:00:00Z'),
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await expect(service.markPaid('user', 'internet')).rejects.toThrow(
       'bKash is archived in this book',

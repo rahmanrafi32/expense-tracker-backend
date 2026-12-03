@@ -25,6 +25,8 @@ const detailInclude = {
   toBook: { select: { name: true } },
   fromPaymentMethod: { select: { name: true } },
   toPaymentMethod: { select: { name: true } },
+  fromWallet: { select: { name: true } },
+  toWallet: { select: { name: true } },
 } satisfies Prisma.TransferInclude;
 
 type TransferWithNames = Prisma.TransferGetPayload<{
@@ -300,14 +302,14 @@ export class TransferService {
       select: {
         id: true,
         archivedAt: true,
-        paymentMethod: { select: { name: true } },
+        name: true,
       },
     });
     if (!wallet)
       throw new BadRequestException(
         `That payment method isn't a wallet in ${book.name}. Add it as a wallet first`,
       );
-    const name = wallet.paymentMethod.name;
+    const name = wallet.name;
     if (wallet.archivedAt)
       throw new BadRequestException(
         `${name} is archived in ${book.name}. Unarchive it first`,
@@ -334,13 +336,14 @@ function toDetail(transfer: TransferWithNames): TransferDetail {
       bookId: transfer.fromBookId,
       bookName: transfer.fromBook?.name ?? transfer.deletedFromBookName ?? '',
       paymentMethodId: transfer.fromPaymentMethodId,
-      walletName: transfer.fromPaymentMethod.name,
+      // The wallet's own name; its method's for a side whose book was deleted.
+      walletName: transfer.fromWallet?.name ?? transfer.fromPaymentMethod.name,
     },
     to: {
       bookId: transfer.toBookId,
       bookName: transfer.toBook?.name ?? transfer.deletedToBookName ?? '',
       paymentMethodId: transfer.toPaymentMethodId,
-      walletName: transfer.toPaymentMethod.name,
+      walletName: transfer.toWallet?.name ?? transfer.toPaymentMethod.name,
     },
     amount: transfer.amount.toFixed(2),
     fee: transfer.fee.toFixed(2),

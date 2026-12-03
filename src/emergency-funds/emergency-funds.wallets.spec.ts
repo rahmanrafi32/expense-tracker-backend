@@ -32,7 +32,7 @@ describe('Emergency entries and wallets', () => {
   it('rejects an entry dated before its wallet started', async () => {
     const { tx, service } = setup({
       startsAt: new Date('2026-12-02T08:30:00.000Z'),
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await expect(
       service.create('user', {

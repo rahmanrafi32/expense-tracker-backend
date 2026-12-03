@@ -214,7 +214,7 @@ describe('DpsService', () => {
     const paid = setup();
     paid.tx.bookWallet.findFirst.mockResolvedValue({
       startsAt: new Date('2026-11-16T12:00:00.000Z'),
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await expect(
       paid.service.payInstallment('user', 'dps', {
@@ -227,7 +227,7 @@ describe('DpsService', () => {
     const closed = setup();
     closed.tx.bookWallet.findFirst.mockResolvedValue({
       startsAt: new Date('2026-11-16T12:00:00.000Z'),
-      paymentMethod: { name: 'bKash' },
+      name: 'bKash',
     });
     await expect(
       closed.service.close('user', 'dps', {
