@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
-import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
+import { SerialPrismaPg } from '../database/serial-pg-adapter';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { LoansService } from './loans.service';
@@ -47,7 +47,7 @@ databaseTests('Loan PostgreSQL accounting and concurrency', () => {
       .replaceAll('"public"', `"${schema}"`);
     await admin.query(ddl);
     prisma = new PrismaClient({
-      adapter: new PrismaPg(
+      adapter: new SerialPrismaPg(
         { connectionString, options: `-c search_path=${schema}` },
         { schema },
       ),
