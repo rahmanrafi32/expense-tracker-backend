@@ -1,23 +1,21 @@
 import { hash } from 'bcrypt';
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
-import { Client } from 'pg';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
-import { SerialPrismaPg } from '../database/serial-pg-adapter';
+import {
+  createTestDatabase,
+  describeWithDatabase,
+  TestDatabase,
+  testDatabaseUrl,
+} from '../database/test-database.test-helper';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { LoansService } from './loans.service';
 
 // Explicit opt-in only. Each run creates and drops its own isolated schema.
-const connectionString = process.env.LOAN_TEST_DATABASE_URL;
-const databaseTests = connectionString ? describe : describe.skip;
-
-databaseTests('Loan PostgreSQL accounting and concurrency', () => {
-  const schema = `loan_test_${randomUUID().replaceAll('-', '')}`;
-  let admin: Client;
-  let prisma: PrismaClient;
+describeWithDatabase('Loan PostgreSQL accounting and concurrency', () => {
+  let database: TestDatabase | undefined;
+  let prisma: PrismaService;
   let service: LoansService;
   let userId: string;
   let bookId: string;
@@ -25,44 +23,18 @@ databaseTests('Loan PostgreSQL accounting and concurrency', () => {
   const date = '2020-01-01';
 
   beforeAll(async () => {
-    admin = new Client({ connectionString });
-    await admin.connect();
-    await admin.query(`CREATE SCHEMA "${schema}"`);
-    await admin.query(`SET search_path TO "${schema}"`);
-    const output = execFileSync(
-      process.execPath,
-      [
-        resolve('node_modules/prisma/build/index.js'),
-        'migrate',
-        'diff',
-        '--from-empty',
-        '--to-schema',
-        'src/prisma',
-        '--script',
-      ],
-      { encoding: 'utf8' },
-    );
-    const ddl = output
-      .slice(output.indexOf('-- CreateSchema'))
-      .replaceAll('"public"', `"${schema}"`);
-    await admin.query(ddl);
-    prisma = new PrismaClient({
-      adapter: new SerialPrismaPg(
-        { connectionString, options: `-c search_path=${schema}` },
-        { schema },
-      ),
-    });
-    const db = prisma as PrismaService;
+    database = await createTestDatabase(testDatabaseUrl!, 'loan_test');
+    prisma = database.prisma;
     service = new LoansService(
-      db,
-      new BalanceService(db),
-      new AllocationService(db),
+      prisma,
+      new BalanceService(prisma),
+      new AllocationService(prisma),
     );
     const user = await prisma.user.create({
       data: {
         firstName: 'Loan',
         lastName: 'Test',
-        email: `${schema}@example.invalid`,
+        email: `loan-${randomUUID()}@example.invalid`,
         password: await hash('unused-test-fixture', 4),
       },
     });
@@ -80,16 +52,7 @@ databaseTests('Loan PostgreSQL accounting and concurrency', () => {
     bookId = book.id;
   });
 
-  afterAll(async () => {
-    if (prisma) await prisma.$disconnect();
-    if (admin) {
-      try {
-        await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      } finally {
-        await admin.end();
-      }
-    }
-  });
+  afterAll(() => database?.drop());
 
   async function create(direction: 'LENT' | 'BORROWED' = 'BORROWED') {
     return service.create(userId, {

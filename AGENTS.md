@@ -131,7 +131,7 @@ analytics below.
 | `src/cloudinary/` | Profile-image upload integration |
 | `src/notification/` | Recurring-payment reminders and notification logs |
 | `src/cron/` | Protected daily notification trigger |
-| `**/*.spec.ts` | Colocated unit tests and opt-in loan PostgreSQL integration tests |
+| `**/*.spec.ts` | Colocated unit tests and opt-in PostgreSQL integration tests (`*.integration.spec.ts`) |
 | `test/` | Intended e2e test location; currently absent |
 | `docker-compose.yml` | Local PostgreSQL 16 service and persistent volume |
 | `prisma.config.ts` | Prisma 7 schema, datasource, and migration-path configuration |
@@ -218,9 +218,11 @@ analytics below.
   loan, repayment, and referenced payment method.
 - Before deployment, apply the loan migration with `yarn prisma migrate deploy`
   and generate the client. Run `yarn test --runInBand` for unit coverage.
-  PostgreSQL tests require an explicit disposable `LOAN_TEST_DATABASE_URL` and
-  `yarn test loans.integration --runInBand`; they create/drop an isolated
-  schema and must never fall back to `DATABASE_URL` for connections. Report
+  PostgreSQL tests require an explicit disposable `TEST_DATABASE_URL` (or the
+  older `LOAN_TEST_DATABASE_URL`) and `yarn test integration --runInBand`; they
+  create/drop an isolated schema through
+  `src/database/test-database.test-helper.ts` and must never fall back to
+  `DATABASE_URL` for connections. Report
   skipped integration tests honestly when no test database is available.
 
 ## Git conventions

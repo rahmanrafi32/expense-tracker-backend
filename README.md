@@ -383,7 +383,7 @@ Loan transactions affect book and historical balances and appear in transaction 
 
 Cash-flow forecasts include the remaining balance on the expected payoff date. Overdue and due-today amounts appear once on the next projection day. Forecasts never post payments. This version has no interest, installment schedules, opening balances for existing loans, or email reminders.
 
-Unit tests run with `yarn test --runInBand`. PostgreSQL concurrency, rollback, and cascade tests are opt-in: set `LOAN_TEST_DATABASE_URL` to a disposable PostgreSQL test database and run `yarn test loans.integration --runInBand`. The tests create and drop a uniquely named schema; the database role needs schema-creation permissions. They do not use `DATABASE_URL` for connections.
+Unit tests run with `yarn test --runInBand`. PostgreSQL integration tests (loans, wallets and transfers) are opt-in: set `TEST_DATABASE_URL` (the older `LOAN_TEST_DATABASE_URL` still works) to a disposable PostgreSQL test database and run `yarn test integration --runInBand`. The tests create and drop a uniquely named schema; the database role needs schema-creation permissions. They do not use `DATABASE_URL` for connections.
 
 ## Allocation API
 

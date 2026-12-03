@@ -393,6 +393,7 @@ describe('POST /transfers', () => {
     expect(await errors({ fee: '10.00', remark: 'NPSB' })).toEqual([]);
     expect(await errors({ amount: '-1' })).toEqual(['amount']);
     expect(await errors({ fee: '1.234' })).toEqual(['fee']);
+    expect(await errors({ fee: '-1.00' })).toEqual(['fee']);
     expect(await errors({ date: '2026-12-02' })).toEqual(['date']);
     expect(await errors({ toBookId: 'ucb' })).toEqual(['toBookId']);
   });
