@@ -6,9 +6,9 @@ rules take precedence over general defaults.
 ## Project
 
 - Name: `expense-tracker-backend`
-- Purpose: NestJS REST API for budgeting, transactions, recurring expenses,
-  savings goals, emergency funds, sinking funds, loans, cash-flow forecasts, and
-  financial insights.
+- Purpose: NestJS REST API for budgeting, transactions, wallets and transfers,
+  recurring expenses, savings goals, emergency funds, sinking funds, loans,
+  cash-flow forecasts, and financial insights.
 - Stack: TypeScript, NestJS 11, Prisma 7, PostgreSQL 16, and the Prisma
   PostgreSQL driver adapter (`@prisma/adapter-pg` over `pg`).
 - Authentication: JWT with `@nestjs/jwt` and `passport-jwt`; passwords are
@@ -66,8 +66,18 @@ analytics below.
   `Authorization: Bearer` header.
 - **Books** — Independent ledgers with currency, monthly income,
   expected-monthly-expense baseline, calculated balance, and cascading records.
-- **Transactions and balance** — Income and expense records. Balance is total
-  income minus total expenses and is recalculated after changes.
+  Deleting a book keeps its transfers' history on the other book (see "Wallet
+  and transfer rules").
+- **Transactions and balance** — Rows of type `INCOME`, `EXPENSE`,
+  `TRANSFER_IN`, `TRANSFER_OUT`, and `OPENING_BALANCE`. Only `INCOME` and
+  `EXPENSE` are income and spending; every type moves the balance. Balance is
+  money in minus money out and is recalculated after changes.
+- **Wallets** — Optional places money sits inside a book (City Bank, bKash,
+  Cash), each a payment method added to the book. The first is the main
+  wallet; balances come from the book's rows (see "Wallet and transfer
+  rules").
+- **Transfers** — The user's own money moving between two wallets, in one book
+  or across two books, with an optional fee. Neither income nor spending.
 - **Allocation** — Income prioritizes emergency repayment, recurring-expense
   sinking funds, and then goals. Excess income is unallocated; ordinary
   expenses consume that amount oldest-first so spent cash cannot be allocated
@@ -109,10 +119,12 @@ analytics below.
 | `src/auth/` | Signup, login, JWT strategy, refresh/logout, and password reset |
 | `src/user/` | User accounts |
 | `src/book/` | Books/ledgers that own transactions and planning records |
-| `src/transaction/` | Income and expense transactions, scoped to a book |
+| `src/transaction/` | Transactions of every type, scoped to a book; list filters by wallet and labels transfer legs |
+| `src/wallet/` | Book wallets, balances, opening balances, and the wallet guard (`wallet-guard.ts`) and row rules (`wallet-rows.ts`) |
+| `src/transfer/` | Transfers between wallets and books, their legs and fee |
 | `src/allocation/` | Automatic income allocation, history, and unallocated-cash reconciliation |
 | `src/category/` | System, default, and user categories |
-| `src/payment-method/` | System, default, and user payment methods |
+| `src/payment-method/` | System, default, and user payment methods; refuses to delete one still in use |
 | `src/recurring-expense/` | Recurring expense scheduling and posting |
 | `src/balance/` | Shared `BalanceService`, used by transaction and recurring-expense flows |
 | `src/cash-flow/` | Cash-flow reporting and projections; imports spending-trends services |
@@ -124,10 +136,10 @@ analytics below.
 | `src/loans/` | Book-scoped loans, repayments, reversals, summaries, and DTOs |
 | `src/dps/` | DPS accounts, installments, payouts, progress helpers, and DTOs |
 | `src/email-notification/` | Password-reset email delivery through Resend |
-| `src/database/` | Global Prisma service and database module |
+| `src/database/` | Global Prisma service, its adapter (`serial-pg-adapter.ts`), database module, and the integration-test schema helper |
 | `src/prisma/` | Prisma schema fragments, `schema.prisma`, and migrations |
-| `src/common/` | Shared response DTOs, interceptor, exception filter, types, and exports |
-| `src/utils/` | Shared utilities |
+| `src/common/` | Shared response DTOs, interceptor, exception filter, types, client ids (`client-id.ts`), and `postedAt` (`posted-at.ts`) |
+| `src/utils/` | Shared utilities, including how each transaction type signs the balance (`transaction-sign.ts`) |
 | `src/cloudinary/` | Profile-image upload integration |
 | `src/notification/` | Recurring-payment reminders and notification logs |
 | `src/cron/` | Protected daily notification trigger |
@@ -161,7 +173,15 @@ analytics below.
   Prisma’s configured schema path; do not create a root `prisma/` directory.
 - Commit generated migration directories. Never edit an applied migration.
 - Never hand-edit generated Prisma client output.
-- `PrismaService` uses `@prisma/adapter-pg` and `DATABASE_URL`.
+- `PrismaService` uses `DATABASE_URL` through `SerialPrismaPg`
+  (`src/database/serial-pg-adapter.ts`), a `@prisma/adapter-pg` wrapper that
+  sends each transaction's queries one at a time. Prisma 7 runs an `include`'s
+  relation queries together, which `pg` warns about inside a transaction and
+  pg 9 will reject (prisma/orm#31112). Use it for any new client, including
+  tests; remove it once Prisma fixes this itself.
+- Rows that migrations seed (the "Fees & charges" category, the emergency
+  repayment category, the fallback repayment method) are looked up by code;
+  keep their migrations and ids.
 
 ## Authentication and security
 
@@ -190,6 +210,13 @@ analytics below.
   most two decimal places. Dates are `YYYY-MM-DD`; reject invalid calendar
   dates, future actual payments, repayments before origination, payoff dates
   before origination, and overpayments.
+- Loan and DPS payments accept an optional `postedAt`: the device's timestamp
+  (with a time zone) for when the payment was recorded. It sets the time of the
+  cash row while `date` stays the payment's calendar date. The server only
+  checks that it falls on `date` in some time zone (UTC−12 to UTC+14) and is
+  not more than five minutes in the future (`src/common/posted-at.ts`). Never
+  work out the user's "today" on the server from a guessed time zone; older
+  apps without `postedAt` keep the previous behavior.
 - Derive outstanding amounts and `OPEN`, `PARTIALLY_REPAID`, or `SETTLED`
   status from repayments. Due-today/overdue are separate flags, evaluated by
   server calendar day. Expected dates remain editable after partial payments.
@@ -224,6 +251,79 @@ analytics below.
   `src/database/test-database.test-helper.ts` and must never fall back to
   `DATABASE_URL` for connections. Report
   skipped integration tests honestly when no test database is available.
+
+## Wallet and transfer rules
+
+- **Which wallet a row is in.** A book with no wallets works as before. The
+  book's first wallet is its main wallet (`isMain`, `startsAt` null): the
+  account the book already was, holding all history. A later wallet starts
+  when it is added (`startsAt`). A row belongs to a non-main wallet when it
+  uses that wallet's payment method and is dated on or after `startsAt`;
+  every other row (other methods, no method, or earlier dates) belongs to the
+  main wallet. Use `walletRowsWhere`, `mainWalletRowsWhere`, and `walletOfRow`
+  in `src/wallet/wallet-rows.ts`; don't re-implement the rule.
+- **Balances.** A wallet's balance is the signed sum of its rows, and the
+  wallets always add up to `bookTotalAmount` (archived wallets included). Sign
+  rows with `src/utils/transaction-sign.ts` (`signedAmount`, `isMoneyIn`,
+  `MONEY_IN_TYPES`); never assume a row is `INCOME` or `EXPENSE`.
+- **Income and spending.** `TRANSFER_IN`, `TRANSFER_OUT`, and
+  `OPENING_BALANCE` move cash and count in opening, closing, running, and
+  cash-flow balances, but are never income, spending, savings, categories, or
+  spending trends. Monthly overviews expose `transferCashIn`,
+  `transferCashOut`, and `walletOpeningCashIn`. A transfer's fee is an
+  ordinary expense.
+- **Opening balance.** Only a non-main wallet has one: the money already in it
+  when it was added, stored as one `OPENING_BALANCE` row at `startsAt`. Change
+  it with `PATCH /wallets/:id` (`0` removes the row), never through
+  transaction endpoints.
+- **Wallet guard.** Every write that puts a row in a book with a payment
+  method (transactions, loans, DPS, emergency entries, recurring mark-paid,
+  transfers) calls `assertWalletTakesRow` (`src/wallet/wallet-guard.ts`) in
+  its database transaction. It rejects a row dated before its wallet started
+  and a new row in an archived wallet, and returns the date to save: a row up
+  to five minutes before the start (a phone clock behind) and a date-only
+  loan or DPS payment from the day the wallet was added are moved to
+  `startsAt`. Edits that keep a row where it already was are allowed.
+- **Archive and delete.** The main wallet can't be archived and has no opening
+  balance; it can be deleted only as the book's last wallet, which turns
+  wallets off. A non-main wallet can be archived only at a zero balance and
+  deleted only while it holds nothing but its opening balance. An archived
+  wallet can't be the default. A payment method can't be deleted while a
+  wallet, transfer, transaction, or emergency entry uses it.
+- **Transfers.** Both sides must be active wallets of books the user owns,
+  with the same currency, and different wallets. Amount is greater than zero;
+  fee is zero or more; `date` is a timestamp with a time zone. A transfer
+  posts a `TRANSFER_OUT` and a `TRANSFER_IN` leg and, with a fee, an `EXPENSE`
+  in the "Fees & charges" category from the source wallet
+  (`feeTransactionId`). Lock both books `FOR UPDATE` in id order, and keep the
+  transfer, legs, fee, allocation, and balances in one Prisma transaction.
+- **Transfers and allocation.** Inside one book a transfer neither allocates
+  nor uses unallocated money (only its fee does). Across books, leaving an
+  `ESCROW` book uses unallocated money like an expense, and arriving in a book
+  allocates when `autoAllocate` (default: the target is `ESCROW`). An
+  emergency repayment it makes is recorded on the target wallet, without an
+  extra income row. Deposits made by an allocation are linked to it
+  (`reserveAllocationId`) so `undoAllocation` can reverse them.
+- **Editing and deleting.** Transfer legs and opening rows can't be changed or
+  deleted through `/transactions/:id`. On a fee row only `categoryId` and
+  `remark` can change; it goes with its transfer. `DELETE /transfers/:id`
+  undoes the allocation of the incoming leg, gives back the unallocated money
+  the outgoing leg and fee used, deletes the fee and the transfer (the legs
+  cascade), and recalculates both books.
+- **Lists.** `GET /transactions` accepts `walletId` (the exact rows behind that
+  wallet's balance, main wallet included) and `type=TRANSFER` (both
+  directions). Without `walletId`, a transfer inside the book is listed once,
+  as its outgoing leg, and counts as no change in the running balance. Rows
+  carry `wallet` (`{ id, name }` or null) and `transfer` (direction and the
+  other side's book and wallet names).
+- **Deleting a book.** In one database transaction: lock the book, copy its
+  name to `deletedFromBookName` / `deletedToBookName` on its transfers, delete
+  it (its legs, fee rows, and wallets cascade), then delete transfers left with
+  no book on either side. The other book keeps its leg and can still name
+  where the money went or came from.
+- **Client ids.** Wallets and transfers accept a client-generated `id`; a
+  repeated create, even one sent at the same time, returns the record already
+  made (`createWithClientId`).
 
 ## Git conventions
 

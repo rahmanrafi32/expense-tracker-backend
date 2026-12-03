@@ -1,6 +1,6 @@
 # Expense Tracker Backend
 
-REST API for personal budgeting, transaction tracking, recurring bills, savings goals, emergency funds, sinking funds, loans, cash-flow forecasting, and financial insights.
+REST API for personal budgeting, transaction tracking, wallets and transfers, recurring bills, savings goals, emergency funds, sinking funds, loans, cash-flow forecasting, and financial insights.
 
 Built with NestJS, TypeScript, PostgreSQL, and Prisma. The API is organized around a user's financial **books**: each book represents a budget, account, or spending plan with its own currency, balance, income, expenses, and planning features.
 
@@ -10,6 +10,8 @@ Built with NestJS, TypeScript, PostgreSQL, and Prisma. The API is organized arou
 - User profiles and account lifecycle management
 - Multiple books with currencies: `USD`, `EUR`, `GBP`, `BDT`, and `INR`
 - Income and expense transactions with automatic balance recalculation
+- Wallets inside a book (bank, mobile wallet, cash) with their own balances,
+  and transfers between wallets and books, with an optional fee
 - Automatic income allocation with emergency repayment, recurring-bill
   funding, goal funding, and unallocated-cash tracking
 - Cursor-based pagination for transactions and emergency-fund entries
@@ -183,7 +185,7 @@ Passwords are never returned. User deletion cascades related books, tokens, cate
 
 ## Books API
 
-Books are the parent resource for transactions and most planning features. `bookTotalAmount` is calculated from all cash-in transactions minus all cash-out transactions, including loan movements. Ordinary income/spending reports exclude loan principal.
+Books are the parent resource for transactions and most planning features. `bookTotalAmount` is calculated from all cash-in transactions minus all cash-out transactions, including loan movements, transfers, and wallet opening balances. Ordinary income/spending reports exclude loan principal, transfers, and opening balances.
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
@@ -191,7 +193,7 @@ Books are the parent resource for transactions and most planning features. `book
 | `GET` | `/books?userId=<userId>` | List books for a user |
 | `GET` | `/books/:id` | Get a book |
 | `PATCH` | `/books/:id` | Update name, currency, or monthly income |
-| `DELETE` | `/books/:id` | Delete a book and related records |
+| `DELETE` | `/books/:id` | Delete a book and related records; the other side of its transfers is kept and still names this book |
 
 Create body:
 
@@ -232,6 +234,13 @@ Create body:
 
 `type` is `INCOME` or `EXPENSE`. Category and payment-method names resolve against shared and user-owned records; missing names can be created automatically. List responses are newest-first and include paginated results, `nextCursor`, `totalIncome`, and `totalExpense`. The default page size is `20`. Create, update, and delete operations recalculate the book balance.
 
+Lists also contain the rows that wallets and transfers create: `TRANSFER_IN`, `TRANSFER_OUT`, and `OPENING_BALANCE`. They move the balance but are never in `totalIncome` or `totalExpense`. Each row has `wallet` (`{ id, name }`, or `null` while the book has no wallets) and, for a transfer leg, `transfer` (`direction` and the other side's book and wallet names). Filters:
+
+- `walletId=<walletId>` returns exactly the rows behind that wallet's balance, main wallet included;
+- `type=TRANSFER` returns transfer legs in both directions.
+
+Without `walletId`, a transfer inside one book is listed once, as its outgoing leg. A row dated before its wallet was added, or a new row in an archived wallet, is rejected. Transfer legs and opening balances can't be updated or deleted here; on a transfer's fee row only `categoryId` and `remark` can change.
+
 ## Categories API
 
 | Method | Endpoint | Description |
@@ -258,7 +267,69 @@ Body: `{ "name": "Subscriptions" }`. Names are limited to 50 characters. System/
 | `PUT` | `/payment-methods/:id` | Rename a custom method |
 | `DELETE` | `/payment-methods/:id` | Delete a custom method |
 
-Body: `{ "name": "Mobile Banking" }`. Names are limited to 50 characters. System/default methods are protected, and methods referenced by transactions cannot be deleted.
+Body: `{ "name": "Mobile Banking" }`. Names are limited to 50 characters. System/default methods are protected, and a method used by a transaction, wallet, transfer, or emergency entry cannot be deleted.
+
+## Wallets API
+
+A wallet is a payment method added to a book, so the book can show where its money is (City Bank, bKash, Cash). Wallets are optional; a book without them works as before.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/wallets?bookId=<bookId>&includeArchived=<bool>` | The book's wallets with balances, and their `total` |
+| `POST` | `/wallets` | Add a payment method to a book as a wallet |
+| `PATCH` | `/wallets/:id` | Change `isDefault`, `sortOrder`, `archived`, or `openingBalance` |
+| `DELETE` | `/wallets/:id` | Delete a wallet that holds nothing but its opening balance, or the book's last (main) wallet |
+
+Create body:
+
+```json
+{
+  "id": "3f2b8c1e-6a4d-4e7b-9c1a-2d5e8f0a1b3c",
+  "bookId": "00000000-0000-4000-8000-000000000000",
+  "paymentMethodId": "00000000-0000-4000-8000-000000000002",
+  "openingBalance": "500.00",
+  "isDefault": false
+}
+```
+
+- The book's first wallet is its **main wallet**: the account the book already was. It holds all existing history and takes no opening balance.
+- A later wallet starts when it is added. `openingBalance` is the money already in it, recorded as one `OPENING_BALANCE` row; it raises the book by that amount but is not income. `PATCH` with `"openingBalance": "0"` removes it.
+- A row is in a non-main wallet when it uses that wallet's payment method and is dated on or after the wallet started. Every other row is in the main wallet. Wallet balances always add up to the book balance, archived wallets included.
+- Only a non-main wallet with a zero balance can be archived. The main wallet can't be archived, and can only be deleted as the book's last wallet.
+- `id` is optional and client-generated; sending the same create again returns the wallet already created.
+
+## Transfers API
+
+A transfer moves your own money between two wallets, in one book or across two books. It is neither income nor spending.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/transfers` | Create a transfer |
+| `GET` | `/transfers/:id` | Both sides (book and wallet names), amount, fee, date, and remark |
+| `DELETE` | `/transfers/:id` | Delete a transfer and its fee, undo what it did to allocation, and recalculate both books (`204`) |
+
+Create body:
+
+```json
+{
+  "id": "6b1d0c2e-1f7a-4f3e-9b8d-2c4a5e6f7a8b",
+  "fromBookId": "00000000-0000-4000-8000-000000000000",
+  "fromPaymentMethodId": "00000000-0000-4000-8000-000000000002",
+  "toBookId": "00000000-0000-4000-8000-000000000000",
+  "toPaymentMethodId": "00000000-0000-4000-8000-000000000003",
+  "amount": "2000.00",
+  "fee": "10.00",
+  "date": "2026-12-02T11:00:00.000+06:00",
+  "remark": "Top-up"
+}
+```
+
+- Both sides must be active wallets in books you own, in the same currency, and different wallets. `amount` is greater than zero and `fee` is zero or more. `date` is a timestamp with a time zone.
+- A transfer posts a `TRANSFER_OUT` row in the source wallet and a `TRANSFER_IN` row in the target wallet. A fee is an ordinary expense from the source wallet, in the built-in "Fees & charges" category.
+- Inside one book the book balance doesn't change, except by the fee. Across books the source goes down and the target goes up.
+- Money arriving in another book is allocated when `autoAllocate` is true (default: when the target book is `ESCROW`). Money leaving an `ESCROW` book uses its unallocated money first, like an expense. Deleting the transfer reverses both.
+- When a book is deleted, its transfers keep its name, and the other book keeps its side.
+- `id` is optional and client-generated; sending the same create again returns the transfer already created.
 
 ## Recurring-expense API
 
@@ -375,7 +446,7 @@ Example `POST /loans` body:
 }
 ```
 
-`LENT` means money you gave someone; `BORROWED` means money you received from someone. A repayment body contains `amount`, `date`, `paymentMethodId`, and optional `notes`. Amount inputs are decimal strings with up to two decimal places. Loan responses expose the original amount as `principal`, plus `repaidAmount` and `outstandingAmount`. Decimal response amounts are JSON strings; clients must format them as money and keep submitted amounts as strings. Currency comes from the book. Dates use `YYYY-MM-DD`; actual cash movements cannot be future dated. Due/overdue flags use the server's current calendar day.
+`LENT` means money you gave someone; `BORROWED` means money you received from someone. A repayment body contains `amount`, `date`, `paymentMethodId`, and optional `notes`. Loan and repayment bodies (and DPS payments) also accept an optional `postedAt`: the device's timestamp, with a time zone, for when the payment was recorded. It sets the time of the cash row while `date` stays the calendar date. It must fall on `date` in some time zone and can't be in the future. Amount inputs are decimal strings with up to two decimal places. Loan responses expose the original amount as `principal`, plus `repaidAmount` and `outstandingAmount`. Decimal response amounts are JSON strings; clients must format them as money and keep submitted amounts as strings. Currency comes from the book. Dates use `YYYY-MM-DD`; actual cash movements cannot be future dated. Due/overdue flags use the server's current calendar day.
 
 Status is `OPEN`, `PARTIALLY_REPAID`, or `SETTLED`, with separate `isDueToday` and `isOverdue` flags. List responses contain `data`, `total`, and `nextOffset`. Summary amounts remain separate as `outstandingReceivables`, `outstandingPayables`, `overdueReceivables`, and `overduePayables`. List defaults are `offset=0` and `limit=20` (maximum `100`); `search` matches the person name. Send only fields accepted by the DTO; financial fields cannot be patched.
 
@@ -460,6 +531,8 @@ and sends reminder emails through Resend using `CRON_SECRET` for authorization.
 
 The monthly dashboard combines overview, category breakdown, fixed-vs-variable expenses, payment-method distribution, and the top five expense transactions. `month` must be between `1` and `12`.
 
+Transfers and wallet opening balances are not income or spending: they are left out of income, expenses, savings, categories, and the yearly trend. They do move cash, so the monthly overview counts them in its opening and closing balances and reports them as `transferCashIn`, `transferCashOut`, and `walletOpeningCashIn`. The cash-flow timeline counts them too.
+
 Insights routes require the access-token cookie and validate book ownership.
 
 ## Swagger and API discovery
@@ -479,7 +552,9 @@ src/
 ├── auth/                 JWT login, signup, refresh, logout
 ├── user/                 User profile management
 ├── book/                 Books and balances
-├── transaction/          Income and expense transactions
+├── transaction/          Transactions of every type, filtered by wallet
+├── wallet/               Wallets in a book, balances, opening balances
+├── transfer/             Transfers between wallets and books
 ├── allocation/           Automatic income allocation and reconciliation
 ├── category/             Category catalogs and custom categories
 ├── payment-method/       Payment-method catalogs and custom methods
