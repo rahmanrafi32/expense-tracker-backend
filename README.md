@@ -277,7 +277,7 @@ A wallet is a payment method added to a book, so the book can show where its mon
 | --- | --- | --- |
 | `GET` | `/wallets?bookId=<bookId>&includeArchived=<bool>` | The book's wallets with balances, and their `total` |
 | `POST` | `/wallets` | Add a payment method to a book as a wallet |
-| `PATCH` | `/wallets/:id` | Change `isDefault`, `sortOrder`, `archived`, or `openingBalance` |
+| `PATCH` | `/wallets/:id` | Change `kind`, `isDefault`, `sortOrder`, `archived`, or `openingBalance` |
 | `DELETE` | `/wallets/:id` | Delete a wallet that holds nothing but its opening balance, or the book's last (main) wallet |
 
 Create body:
@@ -287,6 +287,7 @@ Create body:
   "id": "3f2b8c1e-6a4d-4e7b-9c1a-2d5e8f0a1b3c",
   "bookId": "00000000-0000-4000-8000-000000000000",
   "paymentMethodId": "00000000-0000-4000-8000-000000000002",
+  "kind": "MFS",
   "openingBalance": "500.00",
   "isDefault": false
 }
@@ -296,6 +297,7 @@ Create body:
 - A later wallet starts when it is added. `openingBalance` is the money already in it, recorded as one `OPENING_BALANCE` row; it raises the book by that amount but is not income. `PATCH` with `"openingBalance": "0"` removes it.
 - A row is in a non-main wallet when it uses that wallet's payment method and is dated on or after the wallet started. Every other row is in the main wallet. Wallet balances always add up to the book balance, archived wallets included.
 - Only a non-main wallet with a zero balance can be archived. The main wallet can't be archived, and can only be deleted as the book's last wallet.
+- `kind` is `BANK`, `MFS` (bKash, Nagad), `CASH` or `OTHER` (the default). It is set per book, shown as the wallet's icon, and doesn't change how money is counted.
 - `id` is optional and client-generated; sending the same create again returns the wallet already created.
 
 ## Transfers API

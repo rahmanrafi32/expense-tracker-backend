@@ -18,6 +18,7 @@ import { walletRowsWhere } from './wallet-rows';
 const walletSelect = {
   id: true,
   paymentMethodId: true,
+  kind: true,
   isMain: true,
   isDefault: true,
   sortOrder: true,
@@ -160,6 +161,7 @@ export class WalletService {
           id: dto.id,
           bookId: dto.bookId,
           paymentMethodId: paymentMethod.id,
+          kind: dto.kind,
           isMain,
           isDefault,
           sortOrder:
@@ -238,7 +240,7 @@ export class WalletService {
     };
   }
 
-  /** Changes a wallet's default, order, archived state or opening balance. */
+  /** Changes a wallet's kind, default, order, archived state or opening balance. */
   async update(
     userId: string,
     id: string,
@@ -337,6 +339,7 @@ export class WalletService {
       await tx.bookWallet.update({
         where: { id },
         data: {
+          kind: dto.kind,
           isDefault,
           sortOrder: dto.sortOrder,
           archivedAt:
@@ -500,6 +503,7 @@ function toView(
     id: wallet.id,
     paymentMethodId: wallet.paymentMethodId,
     name: wallet.paymentMethod.name,
+    kind: wallet.kind,
     balance: balance.toFixed(2),
     isMain: wallet.isMain,
     isDefault: wallet.isDefault,

@@ -1,3 +1,12 @@
+/// What kind of account a wallet is. Shown as its icon and used to suggest names; it doesn't
+/// change how money is counted.
+enum WalletKind {
+  BANK
+  MFS
+  CASH
+  OTHER
+}
+
 /// A payment method the user added to a book as a wallet (City Bank, bKash, Cash, ...).
 /// Balances are never stored; they are derived from the book's transactions.
 model BookWallet {
@@ -6,6 +15,8 @@ model BookWallet {
   book                 Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
   paymentMethodId      String
   paymentMethod        PaymentMethod @relation(fields: [paymentMethodId], references: [id], onDelete: NoAction)
+  /// Bank account, mobile financial service (bKash, Nagad), cash or other. Per book.
+  kind                 WalletKind    @default(OTHER)
   /// The account the book already was. It holds every row not taken by another wallet,
   /// including all history from before wallets. One per book, enforced by the service.
   isMain               Boolean       @default(false)

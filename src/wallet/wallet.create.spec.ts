@@ -87,6 +87,18 @@ describe('WalletService.create', () => {
     expect(findOne).toHaveBeenCalledWith('user', 'wallet');
   });
 
+  it('stores the kind chosen for the wallet', async () => {
+    const { tx, service } = setup();
+
+    await service.create('user', dto({ kind: 'MFS' }));
+
+    expect(tx.bookWallet.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ kind: 'MFS' }) as unknown,
+      }),
+    );
+  });
+
   it('rejects an opening balance on the first wallet', async () => {
     const { tx, service } = setup();
 

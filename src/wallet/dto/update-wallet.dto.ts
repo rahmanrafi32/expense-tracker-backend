@@ -1,6 +1,8 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { WalletKind } from '@prisma/client';
 import {
   IsBoolean,
+  IsEnum,
   IsInt,
   IsOptional,
   Matches,
@@ -9,6 +11,14 @@ import {
 } from 'class-validator';
 
 export class UpdateWalletDto {
+  @ApiPropertyOptional({
+    enum: WalletKind,
+    description: 'Bank account, mobile financial service, cash or other',
+  })
+  @IsOptional()
+  @IsEnum(WalletKind)
+  kind?: WalletKind;
+
   @ApiPropertyOptional({
     description:
       "true makes this the book's default wallet. false on the default hands it back to the main wallet",

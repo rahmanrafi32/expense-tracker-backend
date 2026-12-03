@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, WalletKind } from '@prisma/client';
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import { WalletService } from './wallet.service';
@@ -26,12 +26,14 @@ function wallet(
     startsAt: Date | null;
     opening: string | null;
     archivedAt: Date | null;
+    kind: WalletKind;
   }> = {},
 ) {
   const opening = fields.opening ?? null;
   return {
     id,
     paymentMethodId: `${id}-method`,
+    kind: fields.kind ?? WalletKind.OTHER,
     isMain: fields.isMain ?? false,
     isDefault: fields.isMain ?? false,
     sortOrder: 0,
@@ -52,8 +54,12 @@ function wallet(
  */
 function setup({
   wallets = [
-    wallet('city', 'City Bank', { isMain: true }),
-    wallet('bkash', 'bKash', { startsAt: BKASH_START, opening: '200' }),
+    wallet('city', 'City Bank', { isMain: true, kind: WalletKind.BANK }),
+    wallet('bkash', 'bKash', {
+      startsAt: BKASH_START,
+      opening: '200',
+      kind: WalletKind.MFS,
+    }),
     wallet('nagad', 'Nagad', {
       startsAt: NAGAD_START,
       opening: '100',
@@ -115,6 +121,7 @@ describe('WalletService.findAll', () => {
       expect.objectContaining({
         id: 'city',
         name: 'City Bank',
+        kind: 'BANK',
         balance: '200.00',
         isMain: true,
         openingBalance: null,
@@ -123,6 +130,7 @@ describe('WalletService.findAll', () => {
       expect.objectContaining({
         id: 'bkash',
         name: 'bKash',
+        kind: 'MFS',
         balance: '650.00',
         isMain: false,
         startsAt: BKASH_START,

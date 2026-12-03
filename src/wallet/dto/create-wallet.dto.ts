@@ -1,5 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsUUID, Matches } from 'class-validator';
+import { WalletKind } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsOptional,
+  IsUUID,
+  Matches,
+} from 'class-validator';
 
 export class CreateWalletDto {
   @ApiPropertyOptional({
@@ -18,6 +25,15 @@ export class CreateWalletDto {
   @ApiProperty({ example: '00000000-0000-4000-8000-000000000000' })
   @IsUUID()
   paymentMethodId: string;
+
+  @ApiPropertyOptional({
+    enum: WalletKind,
+    default: WalletKind.OTHER,
+    description: 'Bank account, mobile financial service, cash or other',
+  })
+  @IsOptional()
+  @IsEnum(WalletKind)
+  kind?: WalletKind;
 
   @ApiPropertyOptional({
     example: '200.00',

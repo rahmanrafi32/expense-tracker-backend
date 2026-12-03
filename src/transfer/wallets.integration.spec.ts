@@ -167,6 +167,27 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
       walletId,
     );
 
+  it('saves each wallet kind, Other when none is given', async () => {
+    const book = await newBook('Kinds');
+    const city = await services.wallets.create(userId, {
+      bookId: book,
+      paymentMethodId: method.city,
+      kind: 'BANK',
+    });
+    const nagad = await services.wallets.create(userId, {
+      bookId: book,
+      paymentMethodId: method.nagad,
+    });
+    expect([city.kind, nagad.kind]).toEqual(['BANK', 'OTHER']);
+
+    await services.wallets.update(userId, nagad.id, { kind: 'MFS' });
+    const listed = await services.wallets.findAll(userId, { bookId: book });
+    expect(listed.wallets.map((wallet) => [wallet.name, wallet.kind])).toEqual([
+      ['City Bank', 'BANK'],
+      ['Nagad', 'MFS'],
+    ]);
+  });
+
   it('adds every kind of row up to the book total, wallet by wallet', async () => {
     const book = await newBook('Everyday');
     // History from before any wallet, all of it the main wallet's.

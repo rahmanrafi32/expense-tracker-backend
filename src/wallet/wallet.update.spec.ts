@@ -101,6 +101,12 @@ describe('WalletService.update', () => {
     expect(walletUpdate(tx)).toMatchObject({ sortOrder: 3, isDefault: false });
   });
 
+  it('changes the kind', async () => {
+    const { tx, service } = setup(main());
+    await service.update('user', 'city', { kind: 'BANK' });
+    expect(walletUpdate(tx)).toMatchObject({ kind: 'BANK' });
+  });
+
   describe('default', () => {
     it('makes a wallet the only default', async () => {
       const { tx, service } = setup(bkash());
