@@ -14,7 +14,6 @@ import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense
 /** The built-in category of automatic emergency repayments. */
 const EMERGENCY_REPAYMENT_CATEGORY_ID = '21810011-c156-4f60-a772-768abd6e7566';
 /** The payment method of a repayment whose money came from no transaction (open issue D5). */
-const FALLBACK_REPAYMENT_METHOD_ID = 'a70e896c-f9a2-43b8-91c8-2fc537a264f2';
 
 @Injectable()
 export class AllocationService {
@@ -181,7 +180,7 @@ export class AllocationService {
     allocationDate: Date,
     note?: string,
     sourceTransactionId?: string,
-    transfer?: { paymentMethodId: string },
+    transfer?: RepaymentWallet,
   ) {
     if (amount.isNegative()) {
       throw new BadRequestException('Amount cannot be negative');
@@ -280,16 +279,15 @@ export class AllocationService {
 
       if (emergencyAllocation.gt(0)) {
         // The repayment stays in the wallet the money arrived in.
-        const repaymentMethodId = await this.repaymentMethodId(
+        const repayment = await this.repaymentWallet(
           tx,
+          bookId,
+          allocationDate,
           sourceTransactionId,
           transfer,
         );
-        const repaymentWalletId = await walletIdOfMethod(tx, {
-          bookId,
-          paymentMethodId: repaymentMethodId,
-          date: allocationDate,
-        });
+        const repaymentMethodId = repayment.paymentMethodId;
+        const repaymentWalletId = repayment.walletId;
         const emergencyFund = await tx.emergencyFund.create({
           data: {
             bookId,
@@ -533,24 +531,39 @@ export class AllocationService {
   }
 
   /**
-   * The payment method of an automatic emergency repayment: the transfer's target wallet, else
-   * the method of the income being allocated. Money allocated with no source row (a manual
-   * allocation) keeps the built-in fallback method.
+   * The wallet of an automatic emergency repayment: the transfer's target wallet, else the
+   * wallet of the income being allocated. Money allocated with no source row (a manual
+   * allocation) goes in the main wallet. The payment method is only kept for apps from before
+   * wallet ids: the source's, else none.
    */
-  private async repaymentMethodId(
+  private async repaymentWallet(
     tx: Prisma.TransactionClient,
+    bookId: string,
+    date: Date,
     sourceTransactionId: string | undefined,
-    transfer: { paymentMethodId: string } | undefined,
-  ): Promise<string> {
-    if (transfer) return transfer.paymentMethodId;
+    transfer: RepaymentWallet | undefined,
+  ): Promise<RepaymentWallet> {
+    if (transfer) return transfer;
     if (sourceTransactionId) {
       const source = await tx.transaction.findUnique({
         where: { id: sourceTransactionId },
-        select: { paymentMethodId: true },
+        select: { paymentMethodId: true, walletId: true },
       });
-      if (source?.paymentMethodId) return source.paymentMethodId;
+      if (source) {
+        // Rows saved before they named a wallet are placed by their method, as before.
+        const walletId =
+          source.walletId ??
+          (source.paymentMethodId
+            ? await walletIdOfMethod(tx, {
+                bookId,
+                paymentMethodId: source.paymentMethodId,
+                date,
+              })
+            : null);
+        return { walletId, paymentMethodId: source.paymentMethodId };
+      }
     }
-    return FALLBACK_REPAYMENT_METHOD_ID;
+    return { walletId: null, paymentMethodId: null };
   }
 
   /**
@@ -865,3 +878,9 @@ export class AllocationService {
     return batch;
   }
 }
+
+/** Where an automatic repayment goes: a wallet (null = main) and its legacy payment method. */
+type RepaymentWallet = {
+  walletId: string | null;
+  paymentMethodId: string | null;
+};

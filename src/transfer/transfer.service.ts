@@ -9,8 +9,9 @@ import { BalanceService } from '../balance/balance.service';
 import { feesCategoryId } from '../category/fees-category';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { PrismaService } from '../database/prisma.service';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { sideWalletName } from './transfer-leg';
 import { TransferDetail } from './transfer.types';
 
 type LockedBook = {
@@ -133,10 +134,18 @@ export class TransferService {
       throw new BadRequestException('Amount must be greater than zero');
     const fee = new Prisma.Decimal(dto.fee ?? 0);
     const sameBook = dto.fromBookId === dto.toBookId;
-    if (sameBook && dto.fromPaymentMethodId === dto.toPaymentMethodId)
-      throw new BadRequestException(
-        'Pick two different wallets to transfer between',
-      );
+    const fromSide = {
+      walletId: dto.fromWalletId,
+      paymentMethodId: dto.fromPaymentMethodId,
+    };
+    const toSide = {
+      walletId: dto.toWalletId,
+      paymentMethodId: dto.toPaymentMethodId,
+    };
+    if (!fromSide.walletId && !fromSide.paymentMethodId)
+      throw new BadRequestException('Pick the wallet the money leaves');
+    if (!toSide.walletId && !toSide.paymentMethodId)
+      throw new BadRequestException('Pick the wallet the money goes to');
     const requestedDate = new Date(dto.date);
     const remark = dto.remark?.trim() || null;
 
@@ -149,16 +158,22 @@ export class TransferService {
 
       const source = await this.activeWallet(
         tx,
+        userId,
         from,
-        dto.fromPaymentMethodId,
+        fromSide,
         requestedDate,
       );
       const target = await this.activeWallet(
         tx,
+        userId,
         to,
-        dto.toPaymentMethodId,
+        toSide,
         requestedDate,
       );
+      if (source.id === target.id)
+        throw new BadRequestException(
+          'Pick two different wallets to transfer between',
+        );
       // Either side may move the date to its wallet's start; the later one suits both.
       const date = source.date > target.date ? source.date : target.date;
       const fromWallet = source.name;
@@ -169,10 +184,10 @@ export class TransferService {
           id: dto.id,
           userId,
           fromBookId: from.id,
-          fromPaymentMethodId: dto.fromPaymentMethodId,
+          fromPaymentMethodId: source.paymentMethodId,
           fromWalletId: source.id,
           toBookId: to.id,
-          toPaymentMethodId: dto.toPaymentMethodId,
+          toPaymentMethodId: target.paymentMethodId,
           toWalletId: target.id,
           amount,
           fee,
@@ -184,7 +199,7 @@ export class TransferService {
       const leg = (
         type: TransactionType,
         bookId: string,
-        paymentMethodId: string,
+        paymentMethodId: string | null,
         walletId: string | null,
       ) =>
         tx.transaction.create({
@@ -202,13 +217,13 @@ export class TransferService {
       const out = await leg(
         TransactionType.TRANSFER_OUT,
         from.id,
-        dto.fromPaymentMethodId,
+        source.paymentMethodId,
         source.rowWalletId,
       );
       const incoming = await leg(
         TransactionType.TRANSFER_IN,
         to.id,
-        dto.toPaymentMethodId,
+        target.paymentMethodId,
         target.rowWalletId,
       );
 
@@ -223,7 +238,7 @@ export class TransferService {
             date,
             remark: `Transfer fee · ${fromWallet} → ${toWallet}`,
             categoryId: await feesCategoryId(tx),
-            paymentMethodId: dto.fromPaymentMethodId,
+            paymentMethodId: source.paymentMethodId,
             walletId: source.rowWalletId,
           },
         });
@@ -247,7 +262,10 @@ export class TransferService {
             date,
             `Automatic allocation for transfer from ${from.name}`,
             incoming.id,
-            { paymentMethodId: dto.toPaymentMethodId },
+            {
+              walletId: target.rowWalletId,
+              paymentMethodId: target.paymentMethodId,
+            },
           );
       }
       await this.balance.updateBookBalance(tx, from.id);
@@ -282,47 +300,56 @@ export class TransferService {
   }
 
   /**
-   * The wallet's id and name, the date to save and the wallet id its rows get, after checking it is an active wallet of the book
-   * that can take a row at `date` (see assertWalletTakesRow). The book's name makes the errors
-   * clear when the two sides are in different books.
+   * The side's wallet, picked by id (or, from older apps, by payment method), after checking it
+   * is an active wallet of the book that can take a row at `date` (see `placeRow`). Returns the
+   * wallet, the date to save and the wallet id its rows get (null for the main wallet, like
+   * every main-wallet row). The book's name makes the errors clear when the two sides are in
+   * different books.
    */
   private async activeWallet(
     tx: Prisma.TransactionClient,
+    userId: string,
     book: LockedBook,
-    paymentMethodId: string,
+    side: { walletId?: string; paymentMethodId?: string },
     date: Date,
   ): Promise<{
     id: string;
     name: string;
+    paymentMethodId: string | null;
     date: Date;
     rowWalletId: string | null;
   }> {
-    const wallet = await tx.bookWallet.findUnique({
-      where: { bookId_paymentMethodId: { bookId: book.id, paymentMethodId } },
+    const wallet = await tx.bookWallet.findFirst({
+      where: side.walletId
+        ? { id: side.walletId, bookId: book.id }
+        : { bookId: book.id, paymentMethodId: side.paymentMethodId },
       select: {
         id: true,
         archivedAt: true,
         name: true,
+        paymentMethodId: true,
       },
     });
     if (!wallet)
       throw new BadRequestException(
-        `That payment method isn't a wallet in ${book.name}. Add it as a wallet first`,
+        side.walletId
+          ? `That wallet isn't in ${book.name}. Pick one of its wallets`
+          : `That payment method isn't a wallet in ${book.name}. Add it as a wallet first`,
       );
     const name = wallet.name;
     if (wallet.archivedAt)
       throw new BadRequestException(
         `${name} is archived in ${book.name}. Unarchive it first`,
       );
-    const placed = await assertWalletTakesRow(tx, {
+    const placed = await placeRow(tx, userId, {
       bookId: book.id,
-      paymentMethodId,
+      walletId: wallet.id,
       date,
     });
-    // The transfer names the wallet; its rows leave the main wallet as null, like every row.
     return {
       id: wallet.id,
       name,
+      paymentMethodId: wallet.paymentMethodId,
       date: placed.date,
       rowWalletId: placed.walletId,
     };
@@ -335,15 +362,24 @@ function toDetail(transfer: TransferWithNames): TransferDetail {
     from: {
       bookId: transfer.fromBookId,
       bookName: transfer.fromBook?.name ?? transfer.deletedFromBookName ?? '',
+      walletId: transfer.fromWalletId,
       paymentMethodId: transfer.fromPaymentMethodId,
-      // The wallet's own name; its method's for a side whose book was deleted.
-      walletName: transfer.fromWallet?.name ?? transfer.fromPaymentMethod.name,
+      walletName: sideWalletName(
+        transfer.fromWallet,
+        transfer.deletedFromWalletName,
+        transfer.fromPaymentMethod,
+      ),
     },
     to: {
       bookId: transfer.toBookId,
       bookName: transfer.toBook?.name ?? transfer.deletedToBookName ?? '',
+      walletId: transfer.toWalletId,
       paymentMethodId: transfer.toPaymentMethodId,
-      walletName: transfer.toWallet?.name ?? transfer.toPaymentMethod.name,
+      walletName: sideWalletName(
+        transfer.toWallet,
+        transfer.deletedToWalletName,
+        transfer.toPaymentMethod,
+      ),
     },
     amount: transfer.amount.toFixed(2),
     fee: transfer.fee.toFixed(2),

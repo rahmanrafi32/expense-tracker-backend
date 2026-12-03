@@ -54,26 +54,124 @@ export async function assertWalletTakesRow(
       paymentMethodId: row.paymentMethodId,
       isMain: false,
     },
-    select: {
-      id: true,
-      startsAt: true,
-      archivedAt: true,
-      name: true,
-    },
+    select: GUARD_FIELDS,
   });
   if (!wallet?.startsAt) return { date: row.date, walletId: null };
+  const date = admitRow(wallet, row, {
+    sameWallet: previous?.paymentMethodId === row.paymentMethodId,
+    previousDate: previous?.date,
+  });
+  // An edited row that stays before the wallet's start stays in the main wallet.
+  return { date, walletId: date >= wallet.startsAt ? wallet.id : null };
+}
 
+/** Where a request puts a row: a wallet (current apps) or a payment method (older apps). */
+export type RowWalletRequest = {
+  walletId?: string | null;
+  paymentMethodId?: string | null;
+};
+
+/** Where a row is saved, with the payment method older apps still read (null for none). */
+export type PlacedRow = RowWallet & { paymentMethodId: string | null };
+
+/**
+ * Places a new or edited row in its wallet and checks the wallet can take it (see
+ * `assertWalletTakesRow` for the rules).
+ * - `walletId`: the wallet must be in the row's book. The main wallet is saved as null, like
+ *   every main-wallet row; the row keeps the wallet's payment method if it has one.
+ * - otherwise `paymentMethodId` (apps from before wallet ids): the method must be the user's or
+ *   built in, and the row goes in that method's wallet, as before.
+ * - neither: the main wallet.
+ *
+ * `previous` is the row before an edit: staying in the same wallet is always allowed.
+ */
+export async function placeRow(
+  db: Prisma.TransactionClient,
+  userId: string,
+  row: Omit<WalletRowPlace, 'paymentMethodId'> & RowWalletRequest,
+  previous?: {
+    walletId: string | null;
+    paymentMethodId: string | null;
+    date: Date;
+  },
+): Promise<PlacedRow> {
+  if (row.walletId) {
+    const wallet = await db.bookWallet.findFirst({
+      where: { id: row.walletId, bookId: row.bookId },
+      select: { ...GUARD_FIELDS, isMain: true, paymentMethodId: true },
+    });
+    if (!wallet)
+      throw new BadRequestException(
+        "That wallet isn't in this book. Pick one of the book's wallets",
+      );
+    const paymentMethodId = wallet.paymentMethodId;
+    if (wallet.isMain)
+      return { date: row.date, walletId: null, paymentMethodId };
+    const date = admitRow(wallet, row, {
+      sameWallet: previous?.walletId === wallet.id,
+      previousDate: previous?.date,
+    });
+    return { date, walletId: wallet.id, paymentMethodId };
+  }
+
+  if (row.paymentMethodId) {
+    const method = await db.paymentMethod.findFirst({
+      where: {
+        id: row.paymentMethodId,
+        OR: [{ userId }, { isDefault: true, userId: null }],
+      },
+      select: { id: true },
+    });
+    if (!method) throw new BadRequestException('Payment method not found');
+    const placed = await assertWalletTakesRow(
+      db,
+      { ...row, paymentMethodId: method.id },
+      previous?.paymentMethodId
+        ? { paymentMethodId: previous.paymentMethodId, date: previous.date }
+        : undefined,
+    );
+    return { ...placed, paymentMethodId: method.id };
+  }
+
+  return { date: row.date, walletId: null, paymentMethodId: null };
+}
+
+const GUARD_FIELDS = {
+  id: true,
+  startsAt: true,
+  archivedAt: true,
+  name: true,
+} as const;
+
+type GuardWallet = {
+  startsAt: Date | null;
+  archivedAt: Date | null;
+  name: string;
+};
+
+/**
+ * The date a non-main wallet takes the row at, or an error when it can't take it. `sameWallet`
+ * with `previousDate` describes an edited row that was already in this wallet (by its method or
+ * id), which may stay where it was.
+ */
+function admitRow(
+  wallet: GuardWallet,
+  row: { date: Date; dateOnly?: boolean },
+  previous: { sameWallet: boolean; previousDate?: Date },
+): Date {
   const startsAt = wallet.startsAt;
+  if (!startsAt) return row.date;
   const inWallet = (date: Date) => date >= startsAt;
-  const sameMethod = previous?.paymentMethodId === row.paymentMethodId;
+  const edited = previous.previousDate !== undefined;
+  const stayed = previous.sameWallet && edited;
   const name = wallet.name;
 
   let date = row.date;
   if (!inWallet(date)) {
-    if (sameMethod && !inWallet(previous.date)) return { date, walletId: null };
+    if (stayed && !inWallet(previous.previousDate!)) return date;
     if (
       startsAt.getTime() - date.getTime() > CLOCK_SKEW_MS &&
-      !(row.dateOnly && startedThatDay(startsAt, date) && !previous)
+      !(row.dateOnly && startedThatDay(startsAt, date) && !edited)
     )
       throw new BadRequestException(
         `${name} wasn't a wallet in this book yet on this date. Pick a later date or another wallet`,
@@ -81,11 +179,11 @@ export async function assertWalletTakesRow(
     date = startsAt;
   }
 
-  if (wallet.archivedAt && !(sameMethod && inWallet(previous.date)))
+  if (wallet.archivedAt && !(stayed && inWallet(previous.previousDate!)))
     throw new BadRequestException(
       `${name} is archived in this book. Unarchive it to record money in it, or pick another wallet`,
     );
-  return { date, walletId: wallet.id };
+  return date;
 }
 
 /**

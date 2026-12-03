@@ -32,7 +32,9 @@ function setup() {
       findFirst: jest.fn().mockResolvedValue({ id: 'bkash-wallet' }),
     },
     transaction: {
-      findUnique: jest.fn().mockResolvedValue({ paymentMethodId: 'bkash-pm' }),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ paymentMethodId: 'bkash-pm', walletId: null }),
       create: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue({ amount: decimal('0') }),
       delete: jest.fn().mockResolvedValue({}),
@@ -44,7 +46,10 @@ function setup() {
   return {
     tx,
     service,
-    allocate: (transfer?: { paymentMethodId: string }) =>
+    allocate: (transfer?: {
+      walletId: string | null;
+      paymentMethodId: string | null;
+    }) =>
       service.allocate(
         tx as unknown as Prisma.TransactionClient,
         'ucb',
@@ -60,12 +65,39 @@ function setup() {
 describe('Allocating to emergency-fund debt', () => {
   it('turns that part of income into a repayment in the wallet the income arrived in', async () => {
     const { tx, allocate } = setup();
+    tx.transaction.findUnique.mockResolvedValue({
+      paymentMethodId: null,
+      walletId: 'bkash-wallet',
+    });
     await allocate();
 
     expect(tx.transaction.findUnique).toHaveBeenCalledWith({
       where: { id: 'source' },
-      select: { paymentMethodId: true },
+      select: { paymentMethodId: true, walletId: true },
     });
+    // The income names its wallet, so no payment-method lookup is needed.
+    expect(tx.bookWallet.findFirst).not.toHaveBeenCalled();
+    expect(tx.emergencyFund.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'REPAYMENT',
+        amount: decimal('2000'),
+        paymentMethodId: null,
+        walletId: 'bkash-wallet',
+      }) as unknown,
+    });
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'INCOME',
+        emergencyFundId: 'repayment',
+        walletId: 'bkash-wallet',
+      }) as unknown,
+    });
+  });
+
+  it('places income saved before rows named a wallet by its payment method', async () => {
+    const { tx, allocate } = setup();
+    await allocate();
+
     expect(tx.emergencyFund.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         type: 'REPAYMENT',
@@ -102,7 +134,7 @@ describe('Allocating to emergency-fund debt', () => {
     });
   });
 
-  it('keeps the built-in method for money allocated without a source row', async () => {
+  it('puts money allocated without a source row in the main wallet', async () => {
     const { tx, service } = setup();
     await service.allocate(
       tx as unknown as Prisma.TransactionClient,
@@ -114,20 +146,22 @@ describe('Allocating to emergency-fund debt', () => {
     expect(tx.transaction.findUnique).not.toHaveBeenCalled();
     expect(tx.emergencyFund.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        paymentMethodId: 'a70e896c-f9a2-43b8-91c8-2fc537a264f2',
+        paymentMethodId: null,
+        walletId: null,
       }) as unknown,
     });
   });
 
   it('keeps a transfer leg whole and writes only the repayment, on the target wallet', async () => {
     const { tx, allocate } = setup();
-    await allocate({ paymentMethodId: 'ucb-wallet' });
+    await allocate({ walletId: 'ucb-wallet', paymentMethodId: null });
 
     expect(tx.emergencyFund.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         type: 'REPAYMENT',
         amount: decimal('2000'),
-        paymentMethodId: 'ucb-wallet',
+        paymentMethodId: null,
+        walletId: 'ucb-wallet',
       }) as unknown,
     });
     expect(tx.reserveAllocation.create).toHaveBeenCalledWith({
@@ -162,7 +196,7 @@ describe('Goal deposits made by an allocation', () => {
     const goal = { ...tx.goal, update: jest.fn().mockResolvedValue({}) };
     Object.assign(tx, { goalDeposit, goal });
 
-    await allocate({ paymentMethodId: 'ucb-wallet' });
+    await allocate({ walletId: 'ucb-wallet', paymentMethodId: null });
 
     expect(goalDeposit.create).toHaveBeenCalledWith({
       data: expect.objectContaining({

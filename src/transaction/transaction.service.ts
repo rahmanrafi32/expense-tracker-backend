@@ -7,7 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import { walletOfRow, walletRowsWhere } from '../wallet/wallet-rows';
 import { toTransferLeg, transferLegSelect } from '../transfer/transfer-leg';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
@@ -37,6 +37,9 @@ function keepsField(
     amount: Prisma.Decimal;
     date: Date;
     paymentMethodId: string | null;
+    walletId: string | null;
+    /** The book's main wallet, where a row without a wallet id is. */
+    mainWalletId?: string | null;
   },
   field: string,
   value: unknown,
@@ -50,6 +53,8 @@ function keepsField(
       return value === row.type;
     case 'paymentMethodId':
       return value === row.paymentMethodId;
+    case 'walletId':
+      return value === (row.walletId ?? row.mainWalletId);
     case 'autoAllocate':
       // Only applies to income; a fee row is an expense.
       return true;
@@ -125,36 +130,21 @@ export class TransactionService {
       throw new BadRequestException('Category not found.');
     }
 
-    const paymentMethod = await this.prisma.paymentMethod.findFirst({
-      where: {
-        id: createTransactionDto.paymentMethodId,
-
-        OR: [
-          {
-            userId,
-          },
-          {
-            isDefault: true,
-            userId: null,
-          },
-        ],
-      },
-    });
-
-    if (!paymentMethod) {
-      throw new BadRequestException('Payment method not found');
-    }
-
     const requestedDate = dayjs(createTransactionDto.date).toDate();
 
     try {
       const newTransaction = await this.prisma.$transaction(
         async (tx: Prisma.TransactionClient) => {
-          const { date, walletId } = await assertWalletTakesRow(tx, {
-            bookId: createTransactionDto.bookId,
-            paymentMethodId: paymentMethod.id,
-            date: requestedDate,
-          });
+          const { date, walletId, paymentMethodId } = await placeRow(
+            tx,
+            userId,
+            {
+              bookId: createTransactionDto.bookId,
+              walletId: createTransactionDto.walletId,
+              paymentMethodId: createTransactionDto.paymentMethodId,
+              date: requestedDate,
+            },
+          );
 
           const newTransaction = await tx.transaction.create({
             data: {
@@ -167,7 +157,7 @@ export class TransactionService {
                 : new Prisma.Decimal(0),
               remark: createTransactionDto.remark?.trim(),
               categoryId: category.id,
-              paymentMethodId: paymentMethod.id,
+              paymentMethodId,
               walletId,
             },
             include: {
@@ -555,8 +545,20 @@ export class TransactionService {
       );
     }
 
+    // A fee row's form sends its wallet back unchanged; a row without a wallet id is in the
+    // main wallet, so compare with that.
+    const mainWalletId =
+      existingTransaction.transferFeeFor &&
+      existingTransaction.walletId === null
+        ? ((
+            await this.prisma.bookWallet.findFirst({
+              where: { bookId: existingTransaction.bookId, isMain: true },
+              select: { id: true },
+            })
+          )?.id ?? null)
+        : null;
     this.assertNotTransferOrOpeningBalance(
-      existingTransaction,
+      { ...existingTransaction, mainWalletId },
       updateTransactionDto,
     );
 
@@ -604,58 +606,48 @@ export class TransactionService {
       updateData.categoryId = category.id;
     }
 
-    if (updateTransactionDto.paymentMethodId !== undefined) {
-      const paymentMethod = await this.prisma.paymentMethod.findFirst({
-        where: {
-          id: updateTransactionDto.paymentMethodId,
-
-          OR: [
-            {
-              userId,
-            },
-            {
-              isDefault: true,
-              userId: null,
-            },
-          ],
-        },
-      });
-
-      if (!paymentMethod) {
-        throw new BadRequestException(
-          'Invalid payment method or payment method is not available',
-        );
-      }
-
-      updateData.paymentMethodId = paymentMethod.id;
-    }
-
-    const paymentMethodId =
-      updateData.paymentMethodId ?? existingTransaction.paymentMethodId;
-    const movesInTime =
-      updateData.date !== undefined || updateData.paymentMethodId !== undefined;
+    // A new wallet (or, from older apps, payment method) or date can move the row into or out
+    // of a wallet. A row edited without either stays in its wallet, checked at its new date.
+    const request =
+      updateTransactionDto.walletId !== undefined
+        ? { walletId: updateTransactionDto.walletId }
+        : updateTransactionDto.paymentMethodId !== undefined
+          ? { paymentMethodId: updateTransactionDto.paymentMethodId }
+          : existingTransaction.walletId
+            ? { walletId: existingTransaction.walletId }
+            : null;
+    const moves =
+      updateTransactionDto.walletId !== undefined ||
+      updateTransactionDto.paymentMethodId !== undefined ||
+      updateData.date !== undefined;
 
     const updatedTransaction = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
-        if (movesInTime && paymentMethodId) {
-          const placed = await assertWalletTakesRow(
+        if (moves && request) {
+          const placed = await placeRow(
             tx,
+            userId,
             {
               bookId: existingTransaction.bookId,
-              paymentMethodId,
+              ...request,
               date: updateData.date ?? existingTransaction.date,
             },
-            existingTransaction.paymentMethodId
-              ? {
-                  paymentMethodId: existingTransaction.paymentMethodId,
-                  date: existingTransaction.date,
-                }
-              : undefined,
+            {
+              walletId: existingTransaction.walletId,
+              paymentMethodId: existingTransaction.paymentMethodId,
+              date: existingTransaction.date,
+            },
           );
           if (placed.date.getTime() !== existingTransaction.date.getTime())
             updateData.date = placed.date;
-          // A new method or date can move the row into or out of a wallet.
           updateData.walletId = placed.walletId;
+          // A picked wallet or method sets the row's method (null for a wallet without one);
+          // a row that only changes date keeps its own.
+          if (
+            updateTransactionDto.walletId !== undefined ||
+            updateTransactionDto.paymentMethodId !== undefined
+          )
+            updateData.paymentMethodId = placed.paymentMethodId;
         }
 
         const updatedTransaction = await tx.transaction.update({
@@ -739,6 +731,8 @@ export class TransactionService {
       amount: Prisma.Decimal;
       date: Date;
       paymentMethodId: string | null;
+      walletId: string | null;
+      mainWalletId?: string | null;
       transferId: string | null;
       transferFeeFor: { id: string } | null;
     },

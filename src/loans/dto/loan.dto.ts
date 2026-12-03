@@ -27,9 +27,21 @@ export class LoanPaymentDto {
   @IsPostedAt()
   postedAt?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description:
+      "The wallet the money went in or out of; without one, the book's main wallet.",
+  })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
   @IsUUID()
-  paymentMethodId: string;
+  walletId?: string;
+
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Deprecated: send walletId.',
+  })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsUUID()
+  paymentMethodId?: string;
 
   @ApiPropertyOptional()
   @ValidateIf((_object: unknown, value: unknown) => value !== undefined)

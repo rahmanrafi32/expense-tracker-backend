@@ -6,11 +6,11 @@ model EmergencyFund {
   categoryId String
   category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
-  paymentMethodId String
-  paymentMethod   PaymentMethod @relation("EmergencyFundPaymentMethod", fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  paymentMethodId String?
+  paymentMethod   PaymentMethod? @relation("EmergencyFundPaymentMethod", fields: [paymentMethodId], references: [id], onDelete: Restrict)
   /// The wallet of the entry's transaction. Null means the book's main wallet.
   walletId        String?
-  wallet          BookWallet?   @relation("EmergencyFundWallet", fields: [walletId], references: [id], onDelete: NoAction)
+  wallet          BookWallet?    @relation("EmergencyFundWallet", fields: [walletId], references: [id], onDelete: NoAction)
 
   type      EmergencyFundType
   amount    Decimal           @db.Decimal(14, 2)

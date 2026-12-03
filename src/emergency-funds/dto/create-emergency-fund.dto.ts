@@ -51,12 +51,22 @@ export class CreateEmergencyFundsDto {
   categoryId: string;
 
   @ApiProperty({
-    example: 'uuid-of-payment-method',
-    description: 'Payment method ID',
+    required: false,
+    description:
+      "The wallet the money went in or out of; without one, the book's main wallet.",
   })
   @IsUUID()
-  @IsNotEmpty()
-  paymentMethodId: string;
+  @IsOptional()
+  walletId?: string;
+
+  @ApiProperty({
+    required: false,
+    deprecated: true,
+    description: 'Deprecated: send walletId.',
+  })
+  @IsUUID()
+  @IsOptional()
+  paymentMethodId?: string;
 
   @ApiProperty({
     required: false,

@@ -15,8 +15,8 @@ function setup() {
     };
   const tx = {
     $queryRaw: jest.fn(track('lock')),
+    $executeRaw: jest.fn(track('keepNames', 1)),
     transfer: {
-      updateMany: jest.fn(track('updateMany', { count: 1 })),
       deleteMany: jest.fn(track('deleteMany', { count: 1 })),
     },
     book: { delete: jest.fn(track('delete', book)) },
@@ -36,26 +36,26 @@ function setup() {
 }
 
 describe('BookService.remove', () => {
-  it('keeps the book name on its transfers, then deletes the book and orphaned transfers', async () => {
+  it('keeps the book and wallet names on its transfers, then deletes the book and orphaned transfers', async () => {
     const { service, tx, calls } = setup();
 
     await expect(service.remove('b1', 'u1')).resolves.toBe(book);
 
     expect(calls).toEqual([
       'lock',
-      'updateMany',
-      'updateMany',
+      'keepNames',
+      'keepNames',
       'delete',
       'deleteMany',
     ]);
-    expect(tx.transfer.updateMany).toHaveBeenCalledWith({
-      where: { fromBookId: 'b1' },
-      data: { deletedFromBookName: 'Expense' },
-    });
-    expect(tx.transfer.updateMany).toHaveBeenCalledWith({
-      where: { toBookId: 'b1' },
-      data: { deletedToBookName: 'Expense' },
-    });
+    // The book's name goes on both sides' transfers (checked against PostgreSQL in
+    // wallet-ids.integration.spec.ts).
+    const [fromSide, toSide] = tx.$executeRaw.mock.calls as unknown as [
+      TemplateStringsArray,
+      ...unknown[],
+    ][];
+    expect(fromSide.slice(1)).toEqual(['Expense', 'b1']);
+    expect(toSide.slice(1)).toEqual(['Expense', 'b1']);
     expect(tx.book.delete).toHaveBeenCalledWith({ where: { id: 'b1' } });
     expect(tx.transfer.deleteMany).toHaveBeenCalledWith({
       where: { userId: 'u1', fromBookId: null, toBookId: null },

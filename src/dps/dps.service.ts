@@ -8,7 +8,7 @@ import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { postedAtFor } from '../common/posted-at';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import {
   CloseDpsDto,
   CreateDpsDto,
@@ -105,21 +105,6 @@ export class DpsService {
     });
     if (!dps) throw new NotFoundException('DPS not found');
     return dps;
-  }
-
-  private async paymentMethod(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    paymentMethodId: string,
-  ) {
-    const method = await tx.paymentMethod.findFirst({
-      where: {
-        id: paymentMethodId,
-        OR: [{ userId }, { isDefault: true, userId: null }],
-      },
-    });
-    if (!method) throw new BadRequestException('Payment method not found');
-    return method;
   }
 
   /** Restores the unallocated cash a transaction consumed, then deletes it. */
@@ -325,10 +310,10 @@ export class DpsService {
       const installmentNo = dps.installments.length + 1;
       if (installmentNo > dps.tenureMonths)
         throw new BadRequestException('Every installment is already paid');
-      const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
-      const cash = await assertWalletTakesRow(tx, {
+      const cash = await placeRow(tx, userId, {
         bookId: dps.bookId,
-        paymentMethodId: method.id,
+        walletId: dto.walletId,
+        paymentMethodId: dto.paymentMethodId,
         date: postedAt,
       });
       const total = fineAmount ? amount.plus(fineAmount) : amount;
@@ -339,7 +324,7 @@ export class DpsService {
           type: 'EXPENSE',
           amount: total,
           date: cash.date,
-          paymentMethodId: method.id,
+          paymentMethodId: cash.paymentMethodId,
           walletId: cash.walletId,
           remark: this.remark(
             `DPS installment ${installmentNo}/${dps.tenureMonths} · ${dps.bankName}`,
@@ -403,10 +388,10 @@ export class DpsService {
         throw new BadRequestException(
           'A DPS matures on its maturity date. Close it as encashed instead.',
         );
-      const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
-      const cash = await assertWalletTakesRow(tx, {
+      const cash = await placeRow(tx, userId, {
         bookId: dps.bookId,
-        paymentMethodId: method.id,
+        walletId: dto.walletId,
+        paymentMethodId: dto.paymentMethodId,
         date: postedAt,
       });
       // Payout cash is not income to allocate, the same as incoming loan cash.
@@ -417,7 +402,7 @@ export class DpsService {
           type: 'INCOME',
           amount,
           date: cash.date,
-          paymentMethodId: method.id,
+          paymentMethodId: cash.paymentMethodId,
           walletId: cash.walletId,
           remark: this.remark(
             `DPS ${dto.kind === DpsStatus.MATURED ? 'maturity' : 'encashment'} · ${dps.bankName}`,

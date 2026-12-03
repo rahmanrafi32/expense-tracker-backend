@@ -8,6 +8,8 @@ export const transferLegSelect = {
   toBookId: true,
   deletedFromBookName: true,
   deletedToBookName: true,
+  deletedFromWalletName: true,
+  deletedToWalletName: true,
   fromBook: { select: { name: true } },
   toBook: { select: { name: true } },
   fromPaymentMethod: { select: { name: true } },
@@ -42,10 +44,30 @@ export function toTransferLeg(
     otherBookName: incoming
       ? (transfer.fromBook?.name ?? transfer.deletedFromBookName ?? '')
       : (transfer.toBook?.name ?? transfer.deletedToBookName ?? ''),
-    // The other side's wallet name; its method's once that side's book was deleted.
+    // The other side's wallet name, kept when that side's book was deleted.
     otherPaymentMethodName: incoming
-      ? (transfer.fromWallet?.name ?? transfer.fromPaymentMethod.name)
-      : (transfer.toWallet?.name ?? transfer.toPaymentMethod.name),
+      ? sideWalletName(
+          transfer.fromWallet,
+          transfer.deletedFromWalletName,
+          transfer.fromPaymentMethod,
+        )
+      : sideWalletName(
+          transfer.toWallet,
+          transfer.deletedToWalletName,
+          transfer.toPaymentMethod,
+        ),
     fee: transfer.fee.toFixed(2),
   };
+}
+
+/**
+ * A transfer side's wallet name: the wallet's own, the name kept when its book was deleted, or
+ * (transfers from before that was kept) its payment method's.
+ */
+export function sideWalletName(
+  wallet: { name: string } | null,
+  keptName: string | null,
+  method: { name: string } | null,
+): string {
+  return wallet?.name ?? keptName ?? method?.name ?? '';
 }

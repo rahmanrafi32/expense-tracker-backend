@@ -9,7 +9,7 @@ import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from '../balance/balance.service';
 import { AllocationService } from '../allocation/allocation.service';
 import { postedAtFor } from '../common/posted-at';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import {
   CreateLoanDto,
   LoanPaymentDto,
@@ -127,16 +127,10 @@ export class LoansService {
       throw new BadRequestException('Amount must be greater than zero');
     if (payment.date < loan.date)
       throw new BadRequestException('Payment cannot precede the loan date');
-    const method = await tx.paymentMethod.findFirst({
-      where: {
-        id: dto.paymentMethodId,
-        OR: [{ userId }, { isDefault: true, userId: null }],
-      },
-    });
-    if (!method) throw new BadRequestException('Payment method not found');
-    const placed = await assertWalletTakesRow(tx, {
+    const placed = await placeRow(tx, userId, {
       bookId: loan.bookId,
-      paymentMethodId: method.id,
+      walletId: dto.walletId,
+      paymentMethodId: dto.paymentMethodId,
       date: payment.postedAt,
       dateOnly: payment.dateOnly,
     });
@@ -147,7 +141,7 @@ export class LoansService {
         type: incoming ? 'INCOME' : 'EXPENSE',
         amount,
         date: placed.date,
-        paymentMethodId: method.id,
+        paymentMethodId: placed.paymentMethodId,
         walletId: placed.walletId,
         remark: dto.notes ?? `Loan: ${loan.personName}`,
       },

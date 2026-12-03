@@ -26,17 +26,37 @@ export class CreateTransferDto {
   @IsUUID()
   fromBookId: string;
 
-  @ApiProperty({ description: "The source wallet's payment method" })
+  @ApiPropertyOptional({ description: 'The source wallet, in the source book' })
+  @IsOptional()
   @IsUUID()
-  fromPaymentMethodId: string;
+  fromWalletId?: string;
+
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      "Deprecated: send fromWalletId. The source wallet's payment method",
+  })
+  @IsOptional()
+  @IsUUID()
+  fromPaymentMethodId?: string;
 
   @ApiProperty({ example: '00000000-0000-4000-8000-000000000000' })
   @IsUUID()
   toBookId: string;
 
-  @ApiProperty({ description: "The target wallet's payment method" })
+  @ApiPropertyOptional({ description: 'The target wallet, in the target book' })
+  @IsOptional()
   @IsUUID()
-  toPaymentMethodId: string;
+  toWalletId?: string;
+
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      "Deprecated: send toWalletId. The target wallet's payment method",
+  })
+  @IsOptional()
+  @IsUUID()
+  toPaymentMethodId?: string;
 
   @ApiProperty({ example: '2000.00' })
   @Matches(MONEY, {

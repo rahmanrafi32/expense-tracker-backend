@@ -7,7 +7,7 @@ import { EmergencyFundType, Prisma, TransactionType } from '@prisma/client';
 
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import {
   CreateEmergencyFundsDto,
   EmergencyEntryType,
@@ -59,30 +59,6 @@ export class EmergencyService {
         throw new NotFoundException(`Category ${dto.categoryId} not found`);
       }
 
-      const paymentMethod = await tx.paymentMethod.findFirst({
-        where: {
-          id: dto.paymentMethodId,
-          OR: [
-            {
-              userId,
-            },
-            {
-              userId: null,
-              isDefault: true,
-            },
-          ],
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      if (!paymentMethod) {
-        throw new NotFoundException(
-          `Payment method ${dto.paymentMethodId} not found`,
-        );
-      }
-
       const amount = new Prisma.Decimal(dto.amount);
 
       if (dto.type === EmergencyEntryType.REPAYMENT) {
@@ -115,9 +91,10 @@ export class EmergencyService {
         }
       }
 
-      const placed = await assertWalletTakesRow(tx, {
+      const placed = await placeRow(tx, userId, {
         bookId: dto.bookId,
-        paymentMethodId: paymentMethod.id,
+        walletId: dto.walletId,
+        paymentMethodId: dto.paymentMethodId,
         date: dto.date ? dayjs(dto.date).toDate() : dayjs().toDate(),
       });
 
@@ -130,7 +107,7 @@ export class EmergencyService {
         data: {
           bookId: dto.bookId,
           categoryId: dto.categoryId,
-          paymentMethodId: dto.paymentMethodId,
+          paymentMethodId: placed.paymentMethodId,
           type: dto.type,
           amount,
           remark: dto.remark,
@@ -164,7 +141,7 @@ export class EmergencyService {
           date: placed.date,
           walletId: placed.walletId,
           categoryId: dto.categoryId,
-          paymentMethodId: dto.paymentMethodId,
+          paymentMethodId: placed.paymentMethodId,
           emergencyFundId: entry.id,
         },
       });
@@ -373,7 +350,8 @@ export class EmergencyService {
     id: string;
     bookId: string;
     categoryId: string;
-    paymentMethodId: string;
+    paymentMethodId: string | null;
+    walletId: string | null;
     type: EmergencyFundType;
     amount: Prisma.Decimal;
     remark: string;
@@ -389,7 +367,7 @@ export class EmergencyService {
     paymentMethod: {
       id: string;
       name: string;
-    };
+    } | null;
   }) {
     return {
       id: entry.id,
@@ -402,6 +380,8 @@ export class EmergencyService {
       updatedAt: entry.updatedAt,
       category: entry.category,
       paymentMethod: entry.paymentMethod,
+      // Null for the book's main wallet.
+      walletId: entry.walletId,
     };
   }
 }

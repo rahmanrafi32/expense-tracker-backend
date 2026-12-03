@@ -37,9 +37,19 @@ export class UpdateRecurringExpenseDto {
   })
   categoryId?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    example: '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a',
+    description:
+      "The wallet the bill is paid from; without one, the book's main wallet.",
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'Wallet ID must be a valid UUID' })
+  walletId?: string;
+
+  @ApiPropertyOptional({
     example: '11111111-2222-4333-8444-555555555555',
-    description: 'Payment method UUID',
+    deprecated: true,
+    description: 'Deprecated: send walletId.',
   })
   @IsOptional()
   @IsUUID('all', {

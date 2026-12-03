@@ -34,64 +34,103 @@ const ucbBook: Book = {
   currency: 'BDT',
 };
 
+// Wallets by id. City Bank is the Expense book's main wallet and bKash was added later; UCB is
+// the UCB tracker's main wallet. Each still has the payment method older apps send.
+const CITY_W = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const BKASH_W = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const UCB_W = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
 type Wallet = {
-  archivedAt: Date | null;
+  id: string;
+  bookId: string;
   name: string;
+  isMain: boolean;
+  startsAt: Date | null;
+  archivedAt: Date | null;
+  paymentMethodId: string | null;
 };
-const names: Record<string, string> = {
-  [CITY]: 'City Bank',
-  [BKASH]: 'bKash',
-  [UCB_ACCOUNT]: 'UCB',
+const WALLETS: Record<string, Wallet> = {
+  [CITY_W]: {
+    id: CITY_W,
+    bookId: EXPENSE,
+    name: 'City Bank',
+    isMain: true,
+    startsAt: null,
+    archivedAt: null,
+    paymentMethodId: CITY,
+  },
+  [BKASH_W]: {
+    id: BKASH_W,
+    bookId: EXPENSE,
+    name: 'bKash',
+    isMain: false,
+    startsAt: new Date('2026-11-01T00:00:00.000Z'),
+    archivedAt: null,
+    paymentMethodId: BKASH,
+  },
+  [UCB_W]: {
+    id: UCB_W,
+    bookId: UCB,
+    name: 'UCB',
+    isMain: true,
+    startsAt: null,
+    archivedAt: null,
+    paymentMethodId: UCB_ACCOUNT,
+  },
 };
 
 const sameBook: CreateTransferDto = {
   fromBookId: EXPENSE,
-  fromPaymentMethodId: CITY,
+  fromWalletId: CITY_W,
   toBookId: EXPENSE,
-  toPaymentMethodId: BKASH,
+  toWalletId: BKASH_W,
   amount: '2000.00',
   date,
 };
 const toUcb: CreateTransferDto = {
   ...sameBook,
   toBookId: UCB,
-  toPaymentMethodId: UCB_ACCOUNT,
+  toWalletId: UCB_W,
 };
-
-type StartedWallet = Wallet & { startsAt: Date };
 
 function setup({
   books = [expenseBook, ucbBook],
   wallets = {},
-  startedLater = null,
 }: {
   books?: Book[];
-  wallets?: Record<string, Wallet | null>;
-  /** What the wallet guard finds: a wallet that started after the transfer date. */
-  startedLater?: StartedWallet | null;
+  /** Changes to the wallets above; null removes one. */
+  wallets?: Record<string, Partial<Wallet> | null>;
 } = {}) {
   const calls: string[] = [];
+  const all = Object.values(WALLETS).flatMap((wallet) => {
+    const change = wallets[wallet.id];
+    return change === null ? [] : [{ ...wallet, ...change }];
+  });
   const tx = {
     $queryRaw: jest.fn().mockImplementation(() => {
       calls.push('lock');
       return Promise.resolve(books);
     }),
     bookWallet: {
-      findUnique: jest
+      // Found by id (current apps) or by payment method (older apps), always within the book.
+      findFirst: jest
         .fn()
         .mockImplementation(
           (args: {
-            where: { bookId_paymentMethodId: { paymentMethodId: string } };
+            where: { id?: string; bookId: string; paymentMethodId?: string };
           }) => {
-            const method = args.where.bookId_paymentMethodId.paymentMethodId;
+            const { id, bookId, paymentMethodId } = args.where;
             return Promise.resolve(
-              method in wallets
-                ? wallets[method]
-                : { archivedAt: null, name: names[method] },
+              all.find(
+                (wallet) =>
+                  wallet.bookId === bookId &&
+                  (id
+                    ? wallet.id === id
+                    : wallet.paymentMethodId === paymentMethodId),
+              ) ?? null,
             );
           },
         ),
-      findFirst: jest.fn().mockResolvedValue(startedLater),
     },
     category: { findFirst: jest.fn().mockResolvedValue({ id: 'fees' }) },
     transfer: {
@@ -112,8 +151,12 @@ function setup({
     toBookId: EXPENSE,
     fromPaymentMethodId: CITY,
     toPaymentMethodId: BKASH,
+    fromWalletId: CITY_W,
+    toWalletId: BKASH_W,
     deletedFromBookName: null,
     deletedToBookName: null,
+    deletedFromWalletName: null,
+    deletedToWalletName: null,
     amount: new Prisma.Decimal('2000'),
     fee: new Prisma.Decimal('0'),
     date: new Date(date),
@@ -123,6 +166,8 @@ function setup({
     toBook: { name: 'Expense' },
     fromPaymentMethod: { name: 'City Bank' },
     toPaymentMethod: { name: 'bKash' },
+    fromWallet: { name: 'City Bank' },
+    toWallet: { name: 'bKash' },
   };
   const prisma = {
     $transaction: jest.fn(
@@ -181,6 +226,8 @@ describe('POST /transfers', () => {
         bookId: EXPENSE,
         type: 'TRANSFER_OUT',
         paymentMethodId: CITY,
+        // The main wallet's rows have no wallet id, like every main-wallet row.
+        walletId: null,
         transferId: 'transfer',
         date: new Date(date),
       }),
@@ -188,9 +235,16 @@ describe('POST /transfers', () => {
         bookId: EXPENSE,
         type: 'TRANSFER_IN',
         paymentMethodId: BKASH,
+        walletId: BKASH_W,
         transferId: 'transfer',
       }),
     ]);
+    expect(tx.transfer.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        fromWalletId: CITY_W,
+        toWalletId: BKASH_W,
+      }) as unknown,
+    });
     expect(allocation.allocate).not.toHaveBeenCalled();
     expect(allocation.consumeUnallocated).not.toHaveBeenCalled();
     expect(balance.updateBookBalance).toHaveBeenCalledTimes(1);
@@ -214,7 +268,7 @@ describe('POST /transfers', () => {
       new Date(date),
       'Automatic allocation for transfer from Expense',
       'transfer_in',
-      { paymentMethodId: UCB_ACCOUNT },
+      { walletId: null, paymentMethodId: UCB_ACCOUNT },
     );
     expect(allocation.consumeUnallocated).not.toHaveBeenCalled();
     expect(calls).toEqual([
@@ -236,9 +290,9 @@ describe('POST /transfers', () => {
     const { service, allocation } = setup();
     await service.create('user', {
       fromBookId: UCB,
-      fromPaymentMethodId: UCB_ACCOUNT,
+      fromWalletId: UCB_W,
       toBookId: EXPENSE,
-      toPaymentMethodId: CITY,
+      toWalletId: CITY_W,
       amount: '500.00',
       date,
     });
@@ -288,7 +342,7 @@ describe('POST /transfers', () => {
 
   it.each<[string, CreateTransferDto]>([
     ['a zero amount', { ...sameBook, amount: '0.00' }],
-    ['the same wallet on both sides', { ...sameBook, toPaymentMethodId: CITY }],
+    ['a side without a wallet', { ...sameBook, toWalletId: undefined }],
   ])('rejects %s before writing anything', async (_, dto) => {
     const { prisma, service } = setup();
     await expect(service.create('user', dto)).rejects.toBeInstanceOf(
@@ -315,25 +369,27 @@ describe('POST /transfers', () => {
     expect(tx.transfer.create).not.toHaveBeenCalled();
   });
 
-  it.each<[string, Wallet | null, string]>([
-    ['not a wallet', null, "isn't a wallet in Expense"],
-    [
-      'archived',
-      { archivedAt: new Date(), name: 'bKash' },
-      'bKash is archived in Expense',
-    ],
+  it('rejects the same wallet on both sides', async () => {
+    const { tx, service } = setup();
+    await expect(
+      service.create('user', { ...sameBook, toWalletId: CITY_W }),
+    ).rejects.toThrow('Pick two different wallets');
+    expect(tx.transfer.create).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<Wallet> | null, string]>([
+    ['not in the book', null, "That wallet isn't in Expense"],
+    ['archived', { archivedAt: new Date() }, 'bKash is archived in Expense'],
   ])('rejects a side that is %s', async (_, wallet, message) => {
-    const { tx, service } = setup({ wallets: { [BKASH]: wallet } });
+    const { tx, service } = setup({ wallets: { [BKASH_W]: wallet } });
     await expect(service.create('user', sameBook)).rejects.toThrow(message);
     expect(tx.transfer.create).not.toHaveBeenCalled();
   });
 
   it('rejects a side whose wallet did not exist yet on the transfer date', async () => {
     const { tx, service } = setup({
-      startedLater: {
-        startsAt: new Date('2026-12-02T12:00:00.000Z'),
-        archivedAt: null,
-        name: 'bKash',
+      wallets: {
+        [BKASH_W]: { startsAt: new Date('2026-12-02T12:00:00.000Z') },
       },
     });
     await expect(service.create('user', sameBook)).rejects.toThrow(
@@ -345,18 +401,49 @@ describe('POST /transfers', () => {
   it('dates a transfer recorded just before its wallet started at the wallet’s start', async () => {
     // bKash was added 40 seconds after the phone's time for the transfer.
     const startsAt = new Date('2026-12-02T11:00:40.000Z');
-    const { tx, service } = setup({
-      startedLater: {
-        startsAt,
-        archivedAt: null,
-        name: 'bKash',
-      },
-    });
+    const { tx, service } = setup({ wallets: { [BKASH_W]: { startsAt } } });
     await service.create('user', sameBook);
     expect(tx.transfer.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ date: startsAt }) as unknown,
     });
     expect(created(tx).map((row) => row.date)).toEqual([startsAt, startsAt]);
+  });
+
+  it('still takes payment methods from apps from before wallet ids', async () => {
+    const { tx, service } = setup();
+    await service.create('user', {
+      fromBookId: EXPENSE,
+      fromPaymentMethodId: CITY,
+      toBookId: EXPENSE,
+      toPaymentMethodId: BKASH,
+      amount: '2000.00',
+      date,
+    });
+    expect(tx.transfer.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        fromWalletId: CITY_W,
+        fromPaymentMethodId: CITY,
+        toWalletId: BKASH_W,
+        toPaymentMethodId: BKASH,
+      }) as unknown,
+    });
+    expect(created(tx).map((row) => row.walletId)).toEqual([null, BKASH_W]);
+  });
+
+  it('saves a transfer between wallets without payment methods', async () => {
+    const { tx, service } = setup({
+      wallets: {
+        [CITY_W]: { paymentMethodId: null },
+        [BKASH_W]: { paymentMethodId: null },
+      },
+    });
+    await service.create('user', sameBook);
+    expect(tx.transfer.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        fromPaymentMethodId: null,
+        toPaymentMethodId: null,
+      }) as unknown,
+    });
   });
 
   it('returns the existing transfer when the same client id is sent again', async () => {

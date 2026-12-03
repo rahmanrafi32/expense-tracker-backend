@@ -30,6 +30,11 @@ function setup(row: Row) {
   };
   const tx = {
     bookWallet: { findFirst: jest.fn().mockResolvedValue(null) },
+    paymentMethod: {
+      findFirst: jest
+        .fn()
+        .mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333' }),
+    },
     transaction: {
       update: jest.fn().mockResolvedValue(stored),
       delete: jest.fn().mockResolvedValue(stored),
@@ -198,6 +203,7 @@ describe('Transfer and opening-balance rows on the transaction endpoints', () =>
 
 describe('Rows dated before their wallet started', () => {
   const bkash = {
+    id: 'bkash-wallet',
     startsAt: new Date('2026-12-02T08:30:00.000Z'),
     name: 'bKash',
   };
@@ -216,6 +222,9 @@ describe('Rows dated before their wallet started', () => {
   function setupWrites(wallet: typeof bkash | null) {
     const tx = {
       bookWallet: { findFirst: jest.fn().mockResolvedValue(wallet) },
+      paymentMethod: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'bkash' }),
+      },
       transaction: {
         create: jest.fn().mockResolvedValue(stored),
         update: jest.fn().mockResolvedValue(stored),
@@ -301,6 +310,88 @@ describe('Rows dated before their wallet started', () => {
         }) as unknown,
       }),
     );
+    expect(tx.transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('saves a row in the wallet it names, with that wallet’s method', async () => {
+    const { tx, service } = setupWrites({
+      ...bkash,
+      isMain: false,
+      paymentMethodId: null,
+    } as unknown as typeof bkash);
+    await service.create('user', {
+      bookId: 'book',
+      type: 'EXPENSE',
+      amount: '50.00',
+      date: '2026-12-02T09:00:00.000Z',
+      categoryId: 'food',
+      walletId: 'bkash-wallet',
+    } as CreateTransactionDto);
+    expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'bkash-wallet', bookId: 'book' },
+      }),
+    );
+    expect(tx.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          walletId: bkash.id,
+          paymentMethodId: null,
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('saves a row in the main wallet without a wallet id, like every main-wallet row', async () => {
+    const { tx, service } = setupWrites({
+      ...bkash,
+      id: 'city-wallet',
+      isMain: true,
+      startsAt: null,
+      paymentMethodId: null,
+    } as unknown as typeof bkash);
+    await service.create('user', {
+      bookId: 'book',
+      type: 'EXPENSE',
+      amount: '50.00',
+      date: '2020-01-01T09:00:00.000Z',
+      categoryId: 'food',
+      walletId: 'city-wallet',
+    } as CreateTransactionDto);
+    expect(tx.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          walletId: null,
+          paymentMethodId: null,
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('rejects a wallet of another book', async () => {
+    const { tx, service } = setupWrites(null);
+    await expect(
+      service.create('user', {
+        bookId: 'book',
+        type: 'EXPENSE',
+        amount: '50.00',
+        date: '2026-12-02T09:00:00.000Z',
+        categoryId: 'food',
+        walletId: 'other-book-wallet',
+      } as CreateTransactionDto),
+    ).rejects.toThrow("That wallet isn't in this book");
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects moving a row by wallet id into a wallet before it was added', async () => {
+    const { tx, service } = setupWrites({
+      ...bkash,
+      isMain: false,
+      paymentMethodId: null,
+    } as unknown as typeof bkash);
+    await expect(
+      service.update('user', 'transaction', { walletId: 'bkash-wallet' }),
+    ).rejects.toThrow("bKash wasn't a wallet");
     expect(tx.transaction.update).not.toHaveBeenCalled();
   });
 

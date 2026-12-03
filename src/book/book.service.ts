@@ -153,20 +153,34 @@ export class BookService {
 }
 
 /**
- * Copies a book's name onto its transfers before it is deleted, so the other book's leg can
- * still say where the money went or came from.
+ * Copies a book's name and its wallets' names onto its transfers before it is deleted, so the
+ * other book's leg can still say where the money went or came from, and lets go of those
+ * wallets here. (Deleting the book would clear the wallet ids too, but PostgreSQL checks the
+ * wallet link of a row changed earlier in the same transaction before clearing it, and fails.)
  */
 async function keepNameOnTransfers(
   tx: Prisma.TransactionClient,
   bookId: string,
   name: string,
 ) {
-  await tx.transfer.updateMany({
-    where: { fromBookId: bookId },
-    data: { deletedFromBookName: name },
-  });
-  await tx.transfer.updateMany({
-    where: { toBookId: bookId },
-    data: { deletedToBookName: name },
-  });
+  await tx.$executeRaw`
+    UPDATE "Transfer" AS t
+    SET "deletedFromBookName" = ${name},
+        "deletedFromWalletName" = COALESCE(
+          (SELECT w."name" FROM "BookWallet" AS w WHERE w."id" = t."fromWalletId"),
+          t."deletedFromWalletName"
+        ),
+        "fromWalletId" = NULL
+    WHERE t."fromBookId" = ${bookId}
+  `;
+  await tx.$executeRaw`
+    UPDATE "Transfer" AS t
+    SET "deletedToBookName" = ${name},
+        "deletedToWalletName" = COALESCE(
+          (SELECT w."name" FROM "BookWallet" AS w WHERE w."id" = t."toWalletId"),
+          t."deletedToWalletName"
+        ),
+        "toWalletId" = NULL
+    WHERE t."toBookId" = ${bookId}
+  `;
 }

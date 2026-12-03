@@ -79,15 +79,24 @@ export class CreateTransactionDto {
   })
   categoryId: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    example: '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a',
+    description:
+      "The wallet the money went in or out of, a wallet of the transaction's book. Without one (and without a payment method) the row goes in the book's main wallet.",
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'Wallet ID must be a valid UUID' })
+  walletId?: string;
+
+  @ApiPropertyOptional({
     example: '11111111-2222-4333-8444-555555555555',
-    description: 'Payment method UUID',
+    deprecated: true,
+    description:
+      'Deprecated: send walletId. Apps from before wallet ids send a payment method; the row goes in its wallet.',
   })
-  @IsNotEmpty({
-    message: 'Payment method ID is required',
-  })
+  @IsOptional()
   @IsUUID('all', {
     message: 'Payment method ID must be a valid UUID',
   })
-  paymentMethodId: string;
+  paymentMethodId?: string;
 }

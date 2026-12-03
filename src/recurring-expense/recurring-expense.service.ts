@@ -19,7 +19,7 @@ import { EXPENSE_FREQUENCY_MONTHS } from './constants/expense-frequency.constant
 import { type RecurringExpenseDisplayInput } from './types/recurring-expense-display.type';
 import { AllocationService } from '../allocation/allocation.service';
 import { getRemainingDuration } from '../utils/date-duration';
-import { assertWalletTakesRow } from '../wallet/wallet-guard';
+import { placeRow } from '../wallet/wallet-guard';
 import { localCalendarDay } from '../utils/date';
 
 @Injectable()
@@ -77,19 +77,15 @@ export class RecurringExpenseService {
       throw new BadRequestException('Category not found.');
     }
 
-    const paymentMethod = await this.prisma.paymentMethod.findFirst({
-      where: {
-        id: dto.paymentMethodId,
-        OR: [{ userId }, { isDefault: true, userId: null }],
-      },
-    });
-
-    if (!paymentMethod) {
-      throw new BadRequestException('Payment method not found');
-    }
-
     const created = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
+        // The bill is paid from now on, so its wallet must be one it can take a row now.
+        const wallet = await placeRow(tx, userId, {
+          bookId: dto.bookId,
+          walletId: dto.walletId,
+          paymentMethodId: dto.paymentMethodId,
+          date: new Date(),
+        });
         const recurringExpense = await tx.reccuringExpenses.create({
           data: {
             id: dto.id,
@@ -97,7 +93,8 @@ export class RecurringExpenseService {
             name: dto.name,
             amount: decimalAmount,
             categoryId: category.id,
-            paymentMethodId: paymentMethod.id,
+            paymentMethodId: wallet.paymentMethodId,
+            walletId: wallet.walletId,
             frequency: dto.frequency,
             nextDueDate: dto.nextDueDate,
             status: ExpenseStatus.UNPAID,
@@ -309,19 +306,16 @@ export class RecurringExpenseService {
       categoryId = category.id;
     }
 
-    if (dto.paymentMethodId !== undefined) {
-      const paymentMethod = await this.prisma.paymentMethod.findFirst({
-        where: {
-          id: dto.paymentMethodId,
-          OR: [{ userId }, { isDefault: true, userId: null }],
-        },
+    if (dto.walletId !== undefined || dto.paymentMethodId !== undefined) {
+      const wallet = await placeRow(this.prisma, userId, {
+        bookId: expense.bookId,
+        ...(dto.walletId !== undefined
+          ? { walletId: dto.walletId }
+          : { paymentMethodId: dto.paymentMethodId }),
+        date: new Date(),
       });
-
-      if (!paymentMethod) {
-        throw new BadRequestException('Payment method not found.');
-      }
-
-      data.paymentMethodId = paymentMethod.id;
+      data.paymentMethodId = wallet.paymentMethodId;
+      data.walletId = wallet.walletId;
     }
 
     const updatedId = await this.prisma.$transaction(
@@ -427,16 +421,13 @@ export class RecurringExpenseService {
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const paymentDate = dayjs();
-      // Paid now, so the wallet already existed; this refuses an archived wallet.
-      const walletId = expense.paymentMethodId
-        ? (
-            await assertWalletTakesRow(tx, {
-              bookId: expense.bookId,
-              paymentMethodId: expense.paymentMethodId,
-              date: paymentDate.toDate(),
-            })
-          ).walletId
-        : null;
+      // Paid now, so the wallet already existed; this refuses an archived wallet. A bill
+      // without a wallet id is paid from the main wallet.
+      const { walletId } = await placeRow(tx, userId, {
+        bookId: expense.bookId,
+        walletId: expense.walletId,
+        date: paymentDate.toDate(),
+      });
       const updated = await tx.reccuringExpenses.update({
         where: { id },
         data: {

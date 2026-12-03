@@ -3,7 +3,10 @@ export type TransferSide = {
   /** Null after this side's book was deleted. */
   bookId: string | null;
   bookName: string;
-  paymentMethodId: string;
+  /** The side's wallet; null once its book was deleted. */
+  walletId: string | null;
+  /** Deprecated: the wallet's payment method, for apps from before wallet ids. */
+  paymentMethodId: string | null;
   walletName: string;
 };
 

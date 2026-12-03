@@ -22,6 +22,7 @@ describe('Marking a bill paid with wallets', () => {
           nextDueDate: new Date('2026-12-10T00:00:00Z'),
           categoryId: 'bills',
           paymentMethodId: 'bkash',
+          walletId: 'bkash-wallet',
           sinkingFund: null,
         }),
       },
@@ -40,6 +41,9 @@ describe('Marking a bill paid with wallets', () => {
 
   it('refuses to pay from an archived wallet', async () => {
     const { tx, service } = setup({
+      id: 'bkash-wallet',
+      isMain: false,
+      paymentMethodId: 'bkash',
       startsAt: new Date('2026-11-01T00:00:00Z'),
       archivedAt: new Date('2026-11-20T00:00:00Z'),
       name: 'bKash',
@@ -49,7 +53,7 @@ describe('Marking a bill paid with wallets', () => {
     );
     expect(tx.bookWallet.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { bookId: 'book', paymentMethodId: 'bkash', isMain: false },
+        where: { id: 'bkash-wallet', bookId: 'book' },
       }),
     );
     expect(tx.reccuringExpenses.update).not.toHaveBeenCalled();

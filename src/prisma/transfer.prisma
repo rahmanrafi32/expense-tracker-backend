@@ -1,40 +1,43 @@
 /// The user's own money moving between two wallets, in one book or across two books.
 /// Posts a TRANSFER_OUT and a TRANSFER_IN transaction; neither is income or expense.
 model Transfer {
-  id                  String        @id @default(uuid())
+  id                  String         @id @default(uuid())
   userId              String
-  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Null after the source book is deleted; the target book keeps its leg.
   fromBookId          String?
-  fromBook            Book?         @relation("TransferFromBook", fields: [fromBookId], references: [id], onDelete: SetNull)
+  fromBook            Book?          @relation("TransferFromBook", fields: [fromBookId], references: [id], onDelete: SetNull)
   /// The source book's name, kept when that book is deleted.
   deletedFromBookName String?
+  /// The source wallet's name, kept when its book is deleted (the wallet goes with it).
+  deletedFromWalletName String?
   /// Null after the source book (and so its wallet) is deleted.
   fromWalletId        String?
-  fromWallet          BookWallet?   @relation("TransferFromWallet", fields: [fromWalletId], references: [id], onDelete: SetNull)
-  fromPaymentMethodId String
-  fromPaymentMethod   PaymentMethod @relation("TransferFromMethod", fields: [fromPaymentMethodId], references: [id], onDelete: NoAction)
+  fromWallet          BookWallet?    @relation("TransferFromWallet", fields: [fromWalletId], references: [id], onDelete: SetNull)
+  fromPaymentMethodId String?
+  fromPaymentMethod   PaymentMethod? @relation("TransferFromMethod", fields: [fromPaymentMethodId], references: [id], onDelete: NoAction)
   /// Null after the target book is deleted; the source book keeps its leg.
   toBookId            String?
-  toBook              Book?         @relation("TransferToBook", fields: [toBookId], references: [id], onDelete: SetNull)
+  toBook              Book?          @relation("TransferToBook", fields: [toBookId], references: [id], onDelete: SetNull)
   /// The target book's name, kept when that book is deleted.
   deletedToBookName   String?
+  deletedToWalletName String?
   /// Null after the target book (and so its wallet) is deleted.
   toWalletId          String?
-  toWallet            BookWallet?   @relation("TransferToWallet", fields: [toWalletId], references: [id], onDelete: SetNull)
-  toPaymentMethodId   String
-  toPaymentMethod     PaymentMethod @relation("TransferToMethod", fields: [toPaymentMethodId], references: [id], onDelete: NoAction)
-  amount              Decimal       @db.Decimal(14, 2)
-  fee                 Decimal       @default(0.00) @db.Decimal(14, 2)
+  toWallet            BookWallet?    @relation("TransferToWallet", fields: [toWalletId], references: [id], onDelete: SetNull)
+  toPaymentMethodId   String?
+  toPaymentMethod     PaymentMethod? @relation("TransferToMethod", fields: [toPaymentMethodId], references: [id], onDelete: NoAction)
+  amount              Decimal        @db.Decimal(14, 2)
+  fee                 Decimal        @default(0.00) @db.Decimal(14, 2)
   date                DateTime
   remark              String?
   /// The TRANSFER_OUT and TRANSFER_IN rows.
-  legs                Transaction[] @relation("TransferLegs")
+  legs                Transaction[]  @relation("TransferLegs")
   /// The optional EXPENSE row for the fee, in the source book and wallet.
-  feeTransactionId    String?       @unique
-  feeTransaction      Transaction?  @relation("TransferFee", fields: [feeTransactionId], references: [id], onDelete: SetNull)
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  feeTransactionId    String?        @unique
+  feeTransaction      Transaction?   @relation("TransferFee", fields: [feeTransactionId], references: [id], onDelete: SetNull)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
 
   @@index([userId])
   @@index([fromBookId])

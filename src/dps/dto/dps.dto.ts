@@ -121,9 +121,21 @@ export class DpsPaymentDto {
   @IsPostedAt()
   postedAt?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description:
+      "The wallet the money went in or out of; without one, the book's main wallet.",
+  })
+  @ValidateIf(optional)
   @IsUUID()
-  paymentMethodId: string;
+  walletId?: string;
+
+  @ApiPropertyOptional({
+    deprecated: true,
+    description: 'Deprecated: send walletId.',
+  })
+  @ValidateIf(optional)
+  @IsUUID()
+  paymentMethodId?: string;
 
   @ApiPropertyOptional()
   @ValidateIf(optional)
