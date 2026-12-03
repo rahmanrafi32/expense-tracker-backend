@@ -115,7 +115,7 @@ export class EmergencyService {
         }
       }
 
-      const entryDate = await assertWalletTakesRow(tx, {
+      const placed = await assertWalletTakesRow(tx, {
         bookId: dto.bookId,
         paymentMethodId: paymentMethod.id,
         date: dto.date ? dayjs(dto.date).toDate() : dayjs().toDate(),
@@ -134,7 +134,8 @@ export class EmergencyService {
           type: dto.type,
           amount,
           remark: dto.remark,
-          date: entryDate,
+          date: placed.date,
+          walletId: placed.walletId,
         },
         include: {
           category: {
@@ -160,7 +161,8 @@ export class EmergencyService {
           type: transactionType,
           amount,
           remark: dto.remark,
-          date: entryDate,
+          date: placed.date,
+          walletId: placed.walletId,
           categoryId: dto.categoryId,
           paymentMethodId: dto.paymentMethodId,
           emergencyFundId: entry.id,

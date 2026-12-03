@@ -142,20 +142,6 @@ export class WalletService {
         });
       }
 
-      const opening =
-        startsAt && openingBalance.gt(0)
-          ? await tx.transaction.create({
-              data: {
-                bookId: dto.bookId,
-                type: TransactionType.OPENING_BALANCE,
-                amount: openingBalance,
-                date: startsAt,
-                paymentMethodId: paymentMethod.id,
-              },
-              select: { id: true },
-            })
-          : null;
-
       const wallet = await tx.bookWallet.create({
         data: {
           id: dto.id,
@@ -168,12 +154,29 @@ export class WalletService {
           sortOrder:
             Math.max(-1, ...existing.map((other) => other.sortOrder)) + 1,
           startsAt,
-          openingTransactionId: opening?.id,
         },
         select: { id: true },
       });
 
-      if (opening) await this.balance.updateBookBalance(tx, dto.bookId);
+      if (startsAt && openingBalance.gt(0)) {
+        // The opening row names the wallet, so it is created after it.
+        const opening = await tx.transaction.create({
+          data: {
+            bookId: dto.bookId,
+            type: TransactionType.OPENING_BALANCE,
+            amount: openingBalance,
+            date: startsAt,
+            paymentMethodId: paymentMethod.id,
+            walletId: wallet.id,
+          },
+          select: { id: true },
+        });
+        await tx.bookWallet.update({
+          where: { id: wallet.id },
+          data: { openingTransactionId: opening.id },
+        });
+        await this.balance.updateBookBalance(tx, dto.bookId);
+      }
       return wallet.id;
     });
 
@@ -181,9 +184,9 @@ export class WalletService {
   }
 
   /**
-   * The book's wallets with their balances. A row belongs to a non-main wallet when it uses
-   * the wallet's payment method and is dated on or after the wallet started; every other row
-   * belongs to the main wallet, so the main balance is the book balance minus the others.
+   * The book's wallets with their balances. A row belongs to the wallet it names in `walletId`;
+   * rows without one belong to the main wallet, so the main balance is the book balance minus
+   * the others.
    */
   async findAll(userId: string, query: WalletQueryDto): Promise<WalletList> {
     await this.ensureBookOwnership(userId, query.bookId);
@@ -398,7 +401,7 @@ export class WalletService {
 
       const otherRows = await tx.transaction.count({
         where: {
-          ...walletRowsWhere(wallet),
+          ...walletRowsWhere({ ...wallet, id }),
           ...(wallet.openingTransactionId
             ? { id: { not: wallet.openingTransactionId } }
             : {}),
@@ -462,6 +465,7 @@ export class WalletService {
           amount: wallet.amount,
           date: wallet.startsAt,
           paymentMethodId: wallet.paymentMethodId,
+          walletId: wallet.id,
         },
         select: { id: true },
       });

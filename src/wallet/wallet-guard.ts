@@ -14,6 +14,9 @@ export type WalletRowPlace = {
   dateOnly?: boolean;
 };
 
+/** Where a row is saved: its date and its wallet (null = the book's main wallet). */
+export type RowWallet = { date: Date; walletId: string | null };
+
 const HOUR_MS = 3_600_000;
 
 /**
@@ -29,7 +32,10 @@ const HOUR_MS = 3_600_000;
  * Pass `previous` when a row is edited: a row that stays where it already was (before the
  * wallet started, or inside it) is allowed, so old rows can still be corrected.
  *
- * Returns the date to save. A new row is moved to the wallet's start instead of being refused
+ * Returns the date to save and the row's wallet: the non-main wallet of its payment method when
+ * the row is dated from that wallet's start, otherwise null (the main wallet). This is the rule
+ * the `fill_wallet_rows` migration used for older rows; it bridges forms that still send a
+ * payment method until they send a wallet. A new row is moved to the wallet's start instead of being refused
  * when its time is not really before the start:
  * - it is up to `CLOCK_SKEW_MS` before it: a wallet starts at the server's clock while rows are
  *   dated by the device's (a phone clock slightly behind, a row recorded right after adding the
@@ -41,7 +47,7 @@ export async function assertWalletTakesRow(
   db: Prisma.TransactionClient,
   row: WalletRowPlace,
   previous?: Omit<WalletRowPlace, 'bookId'>,
-): Promise<Date> {
+): Promise<RowWallet> {
   const wallet = await db.bookWallet.findFirst({
     where: {
       bookId: row.bookId,
@@ -49,12 +55,13 @@ export async function assertWalletTakesRow(
       isMain: false,
     },
     select: {
+      id: true,
       startsAt: true,
       archivedAt: true,
       paymentMethod: { select: { name: true } },
     },
   });
-  if (!wallet?.startsAt) return row.date;
+  if (!wallet?.startsAt) return { date: row.date, walletId: null };
 
   const startsAt = wallet.startsAt;
   const inWallet = (date: Date) => date >= startsAt;
@@ -63,7 +70,7 @@ export async function assertWalletTakesRow(
 
   let date = row.date;
   if (!inWallet(date)) {
-    if (sameMethod && !inWallet(previous.date)) return date;
+    if (sameMethod && !inWallet(previous.date)) return { date, walletId: null };
     if (
       startsAt.getTime() - date.getTime() > CLOCK_SKEW_MS &&
       !(row.dateOnly && startedThatDay(startsAt, date) && !previous)
@@ -78,7 +85,27 @@ export async function assertWalletTakesRow(
     throw new BadRequestException(
       `${name} is archived in this book. Unarchive it to record money in it, or pick another wallet`,
     );
-  return date;
+  return { date, walletId: wallet.id };
+}
+
+/**
+ * The wallet a row with this payment method and date is in, without the checks of
+ * `assertWalletTakesRow`: for rows the server makes itself (automatic emergency repayments).
+ */
+export async function walletIdOfMethod(
+  db: Prisma.TransactionClient,
+  row: WalletRowPlace,
+): Promise<string | null> {
+  const wallet = await db.bookWallet.findFirst({
+    where: {
+      bookId: row.bookId,
+      paymentMethodId: row.paymentMethodId,
+      isMain: false,
+      startsAt: { lte: row.date },
+    },
+    select: { id: true },
+  });
+  return wallet?.id ?? null;
 }
 
 /**

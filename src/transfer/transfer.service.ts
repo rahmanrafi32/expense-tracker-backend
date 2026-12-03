@@ -168,8 +168,10 @@ export class TransferService {
           userId,
           fromBookId: from.id,
           fromPaymentMethodId: dto.fromPaymentMethodId,
+          fromWalletId: source.id,
           toBookId: to.id,
           toPaymentMethodId: dto.toPaymentMethodId,
+          toWalletId: target.id,
           amount,
           fee,
           date,
@@ -181,6 +183,7 @@ export class TransferService {
         type: TransactionType,
         bookId: string,
         paymentMethodId: string,
+        walletId: string | null,
       ) =>
         tx.transaction.create({
           data: {
@@ -190,6 +193,7 @@ export class TransferService {
             date,
             remark,
             paymentMethodId,
+            walletId,
             transferId: transfer.id,
           },
         });
@@ -197,11 +201,13 @@ export class TransferService {
         TransactionType.TRANSFER_OUT,
         from.id,
         dto.fromPaymentMethodId,
+        source.rowWalletId,
       );
       const incoming = await leg(
         TransactionType.TRANSFER_IN,
         to.id,
         dto.toPaymentMethodId,
+        target.rowWalletId,
       );
 
       if (fee.gt(0)) {
@@ -216,6 +222,7 @@ export class TransferService {
             remark: `Transfer fee · ${fromWallet} → ${toWallet}`,
             categoryId: await feesCategoryId(tx),
             paymentMethodId: dto.fromPaymentMethodId,
+            walletId: source.rowWalletId,
           },
         });
         await tx.transfer.update({
@@ -273,7 +280,7 @@ export class TransferService {
   }
 
   /**
-   * The wallet's name and the date to save, after checking it is an active wallet of the book
+   * The wallet's id and name, the date to save and the wallet id its rows get, after checking it is an active wallet of the book
    * that can take a row at `date` (see assertWalletTakesRow). The book's name makes the errors
    * clear when the two sides are in different books.
    */
@@ -282,10 +289,19 @@ export class TransferService {
     book: LockedBook,
     paymentMethodId: string,
     date: Date,
-  ): Promise<{ name: string; date: Date }> {
+  ): Promise<{
+    id: string;
+    name: string;
+    date: Date;
+    rowWalletId: string | null;
+  }> {
     const wallet = await tx.bookWallet.findUnique({
       where: { bookId_paymentMethodId: { bookId: book.id, paymentMethodId } },
-      select: { archivedAt: true, paymentMethod: { select: { name: true } } },
+      select: {
+        id: true,
+        archivedAt: true,
+        paymentMethod: { select: { name: true } },
+      },
     });
     if (!wallet)
       throw new BadRequestException(
@@ -296,13 +312,17 @@ export class TransferService {
       throw new BadRequestException(
         `${name} is archived in ${book.name}. Unarchive it first`,
       );
+    const placed = await assertWalletTakesRow(tx, {
+      bookId: book.id,
+      paymentMethodId,
+      date,
+    });
+    // The transfer names the wallet; its rows leave the main wallet as null, like every row.
     return {
+      id: wallet.id,
       name,
-      date: await assertWalletTakesRow(tx, {
-        bookId: book.id,
-        paymentMethodId,
-        date,
-      }),
+      date: placed.date,
+      rowWalletId: placed.walletId,
     };
   }
 }

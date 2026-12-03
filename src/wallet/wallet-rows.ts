@@ -3,59 +3,34 @@ import { Prisma } from '@prisma/client';
 /** What the row-to-wallet rule needs to know about a wallet. */
 export type WalletPlace = {
   id: string;
-  paymentMethodId: string;
   isMain: boolean;
-  startsAt: Date | null;
 };
 
-/** The rows of a non-main wallet: its method, from the moment it started. */
+/**
+ * The rows of a wallet. A row names its wallet in `walletId`; rows without one (history from
+ * before wallets, and rows recorded in the main wallet) are the main wallet's.
+ */
 export function walletRowsWhere(wallet: {
+  id: string;
   bookId: string;
-  paymentMethodId: string;
-  startsAt: Date | null;
+  isMain: boolean;
 }): Prisma.TransactionWhereInput {
-  return {
-    bookId: wallet.bookId,
-    paymentMethodId: wallet.paymentMethodId,
-    date: { gte: wallet.startsAt ?? undefined },
-  };
+  return wallet.isMain
+    ? {
+        bookId: wallet.bookId,
+        OR: [{ walletId: null }, { walletId: wallet.id }],
+      }
+    : { walletId: wallet.id };
 }
 
-/**
- * The rows of a book's main wallet: every row not taken by one of the `others` (the book's
- * non-main wallets, archived ones included). Rows with no payment method stay in the main
- * wallet; `{ not: id }` alone would drop them, as SQL `<>` never matches null.
- */
-export function mainWalletRowsWhere(
-  bookId: string,
-  others: readonly Pick<WalletPlace, 'paymentMethodId' | 'startsAt'>[],
-): Prisma.TransactionWhereInput {
-  return {
-    bookId,
-    AND: others.map((other) => ({
-      OR: [
-        { paymentMethodId: null },
-        { paymentMethodId: { not: other.paymentMethodId } },
-        ...(other.startsAt ? [{ date: { lt: other.startsAt } }] : []),
-      ],
-    })),
-  };
-}
-
-/**
- * The wallet a row belongs to: the non-main wallet of its method if the row is dated from that
- * wallet's start, otherwise the main wallet. Null while the book has no wallets.
- */
+/** The wallet a row belongs to: the one it names, otherwise the main wallet. Null while the book has no wallets. */
 export function walletOfRow<W extends WalletPlace>(
   wallets: readonly W[],
-  row: { paymentMethodId: string | null; date: Date },
+  row: { walletId: string | null },
 ): W | null {
-  const own = wallets.find(
-    (wallet) =>
-      !wallet.isMain &&
-      wallet.paymentMethodId === row.paymentMethodId &&
-      wallet.startsAt !== null &&
-      row.date >= wallet.startsAt,
+  return (
+    (row.walletId && wallets.find((wallet) => wallet.id === row.walletId)) ||
+    wallets.find((wallet) => wallet.isMain) ||
+    null
   );
-  return own ?? wallets.find((wallet) => wallet.isMain) ?? null;
 }

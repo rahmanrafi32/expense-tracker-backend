@@ -8,11 +8,7 @@ import { createWithClientId, nullIfNotFound } from '../common/client-id';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { assertWalletTakesRow } from '../wallet/wallet-guard';
-import {
-  mainWalletRowsWhere,
-  walletOfRow,
-  walletRowsWhere,
-} from '../wallet/wallet-rows';
+import { walletOfRow, walletRowsWhere } from '../wallet/wallet-rows';
 import { toTransferLeg, transferLegSelect } from '../transfer/transfer-leg';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
@@ -154,7 +150,7 @@ export class TransactionService {
     try {
       const newTransaction = await this.prisma.$transaction(
         async (tx: Prisma.TransactionClient) => {
-          const date = await assertWalletTakesRow(tx, {
+          const { date, walletId } = await assertWalletTakesRow(tx, {
             bookId: createTransactionDto.bookId,
             paymentMethodId: paymentMethod.id,
             date: requestedDate,
@@ -172,6 +168,7 @@ export class TransactionService {
               remark: createTransactionDto.remark?.trim(),
               categoryId: category.id,
               paymentMethodId: paymentMethod.id,
+              walletId,
             },
             include: {
               book: {
@@ -345,9 +342,7 @@ export class TransactionService {
       where: { bookId },
       select: {
         id: true,
-        paymentMethodId: true,
         isMain: true,
-        startsAt: true,
         paymentMethod: { select: { name: true } },
       },
     });
@@ -370,14 +365,7 @@ export class TransactionService {
       if (!wallet) {
         throw new NotFoundException(`Wallet ${walletId} not found`);
       }
-      where.AND = [
-        wallet.isMain
-          ? mainWalletRowsWhere(
-              bookId,
-              wallets.filter((item) => !item.isMain),
-            )
-          : walletRowsWhere({ ...wallet, bookId }),
-      ];
+      where.AND = [walletRowsWhere({ ...wallet, bookId })];
     } else {
       // A transfer between two wallets of this book is one row: its outgoing leg, which the app
       // labels "City Bank → bKash". A wallet's own history shows its leg instead.
@@ -652,7 +640,7 @@ export class TransactionService {
     const updatedTransaction = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
         if (movesInTime && paymentMethodId) {
-          const date = await assertWalletTakesRow(
+          const placed = await assertWalletTakesRow(
             tx,
             {
               bookId: existingTransaction.bookId,
@@ -666,8 +654,10 @@ export class TransactionService {
                 }
               : undefined,
           );
-          if (date.getTime() !== existingTransaction.date.getTime())
-            updateData.date = date;
+          if (placed.date.getTime() !== existingTransaction.date.getTime())
+            updateData.date = placed.date;
+          // A new method or date can move the row into or out of a wallet.
+          updateData.walletId = placed.walletId;
         }
 
         const updatedTransaction = await tx.transaction.update({

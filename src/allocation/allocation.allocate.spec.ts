@@ -27,6 +27,10 @@ function setup() {
       create: jest.fn().mockResolvedValue({ id: 'repayment' }),
     },
     reserveAllocation: { create: jest.fn().mockResolvedValue({}) },
+    // bKash is a non-main wallet of the book that started before the allocation.
+    bookWallet: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'bkash-wallet' }),
+    },
     transaction: {
       findUnique: jest.fn().mockResolvedValue({ paymentMethodId: 'bkash-pm' }),
       create: jest.fn().mockResolvedValue({}),
@@ -67,7 +71,17 @@ describe('Allocating to emergency-fund debt', () => {
         type: 'REPAYMENT',
         amount: decimal('2000'),
         paymentMethodId: 'bkash-pm',
+        walletId: 'bkash-wallet',
       }) as unknown,
+    });
+    expect(tx.bookWallet.findFirst).toHaveBeenCalledWith({
+      where: {
+        bookId: 'ucb',
+        paymentMethodId: 'bkash-pm',
+        isMain: false,
+        startsAt: { lte: date },
+      },
+      select: { id: true },
     });
     expect(tx.transaction.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -75,6 +89,7 @@ describe('Allocating to emergency-fund debt', () => {
         amount: decimal('2000'),
         emergencyFundId: 'repayment',
         paymentMethodId: 'bkash-pm',
+        walletId: 'bkash-wallet',
       }) as unknown,
     });
     expect(tx.transaction.update).toHaveBeenCalledWith({

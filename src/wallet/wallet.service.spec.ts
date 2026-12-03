@@ -71,13 +71,13 @@ function setup({
   wallets?: ReturnType<typeof wallet>[];
   book?: { id: string } | null;
 } = {}) {
-  const totalsByMethod: Record<string, Total[]> = {
-    'bkash-method': [
+  const totalsByWallet: Record<string, Total[]> = {
+    bkash: [
       total('OPENING_BALANCE', '200'),
       total('TRANSFER_IN', '500'),
       total('EXPENSE', '50'),
     ],
-    'nagad-method': [total('OPENING_BALANCE', '100'), total('EXPENSE', '100')],
+    nagad: [total('OPENING_BALANCE', '100'), total('EXPENSE', '100')],
   };
   const bookTotals = [
     total('INCOME', '1000'),
@@ -92,8 +92,8 @@ function setup({
     transaction: {
       groupBy: jest.fn(({ where }: { where: Prisma.TransactionWhereInput }) =>
         Promise.resolve(
-          typeof where.paymentMethodId === 'string'
-            ? (totalsByMethod[where.paymentMethodId] ?? [])
+          typeof where.walletId === 'string'
+            ? (totalsByWallet[where.walletId] ?? [])
             : bookTotals,
         ),
       ),
@@ -170,7 +170,7 @@ describe('WalletService.findAll', () => {
     expect(sum.toFixed(2)).toBe(result.total);
   });
 
-  it('counts only rows with the wallet’s method from the day it started', async () => {
+  it('counts the rows that name each non-main wallet', async () => {
     const { prisma, service } = setup();
     await service.findAll('user', { bookId: 'book' });
 
@@ -179,16 +179,8 @@ describe('WalletService.findAll', () => {
     );
     expect(wheres).toEqual([
       { bookId: 'book' },
-      {
-        bookId: 'book',
-        paymentMethodId: 'bkash-method',
-        date: { gte: BKASH_START },
-      },
-      {
-        bookId: 'book',
-        paymentMethodId: 'nagad-method',
-        date: { gte: NAGAD_START },
-      },
+      { walletId: 'bkash' },
+      { walletId: 'nagad' },
     ]);
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Array), {
       isolationLevel: 'RepeatableRead',
@@ -204,7 +196,7 @@ describe('WalletService.findAll', () => {
     });
     prisma.transaction.groupBy.mockImplementation(({ where }) =>
       Promise.resolve(
-        where.paymentMethodId === 'nagad-method'
+        where.walletId === 'nagad'
           ? [total('OPENING_BALANCE', '100')]
           : [total('INCOME', '1000'), total('OPENING_BALANCE', '100')],
       ),

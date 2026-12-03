@@ -81,19 +81,18 @@ describe('WalletService.remove', () => {
     await service.remove('user', 'bkash');
 
     expect(tx.transaction.count).toHaveBeenCalledWith({
-      where: {
-        bookId: 'book',
-        paymentMethodId: 'bkash-method',
-        date: { gte: STARTS },
-        id: { not: 'opening' },
-      },
-    });
-    expect(tx.bookWallet.delete).toHaveBeenCalledWith({
-      where: { id: 'bkash' },
+      where: { walletId: 'bkash', id: { not: 'opening' } },
     });
     expect(tx.transaction.delete).toHaveBeenCalledWith({
       where: { id: 'opening' },
     });
+    expect(tx.bookWallet.delete).toHaveBeenCalledWith({
+      where: { id: 'bkash' },
+    });
+    // The opening row names the wallet, so it goes first.
+    expect(tx.transaction.delete.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.bookWallet.delete.mock.invocationCallOrder[0],
+    );
     expect(balance.updateBookBalance).toHaveBeenCalledWith(tx, 'book');
   });
 
@@ -117,11 +116,7 @@ describe('WalletService.remove', () => {
       data: { isDefault: true },
     });
     expect(tx.transaction.count).toHaveBeenCalledWith({
-      where: {
-        bookId: 'book',
-        paymentMethodId: 'bkash-method',
-        date: { gte: STARTS },
-      },
+      where: { walletId: 'bkash' },
     });
   });
 

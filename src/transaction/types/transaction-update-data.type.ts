@@ -8,4 +8,5 @@ export interface TransactionUpdateData {
   amount?: string | Prisma.Decimal;
   categoryId?: string;
   paymentMethodId?: string;
+  walletId?: string | null;
 }

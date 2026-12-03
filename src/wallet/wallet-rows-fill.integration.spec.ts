@@ -84,8 +84,8 @@ describeWithDatabase('Filling wallet ids into existing rows (B23)', () => {
       categoryId: type === 'INCOME' ? salary : food,
     } as CreateTransactionDto);
 
-  /** Each wallet's balance by the old rule (payment method and start date). */
-  const balancesByOldRule = async (bookId: string) =>
+  /** Each wallet's balance as the service reports it, from the wallets rows were saved in. */
+  const savedBalances = async (bookId: string) =>
     Object.fromEntries(
       (await wallets.findAll(userId, { bookId })).wallets.map((wallet) => [
         wallet.id,
@@ -239,14 +239,25 @@ describeWithDatabase('Filling wallet ids into existing rows (B23)', () => {
     });
 
     const before = {
-      expense: await balancesByOldRule(expense),
-      savings: await balancesByOldRule(savings),
+      expense: await savedBalances(expense),
+      savings: await savedBalances(savings),
     };
+
+    // Rows are now saved with their wallet (by the payment-method rule, until forms send a
+    // wallet). Forget every wallet id, as in data from before the migration, and fill them
+    // again: the migration must put every row back where it was saved.
+    await prisma.transaction.updateMany({ data: { walletId: null } });
+    await prisma.transfer.updateMany({
+      data: { fromWalletId: null, toWalletId: null },
+    });
+    await prisma.emergencyFund.updateMany({ data: { walletId: null } });
+    await prisma.reccuringExpenses.updateMany({ data: { walletId: null } });
 
     await fill();
 
     expect(await balancesByWalletId(expense)).toEqual(before.expense);
     expect(await balancesByWalletId(savings)).toEqual(before.savings);
+    expect(await savedBalances(expense)).toEqual(before.expense);
     // Spot check against the numbers: 500 opening − 300 groceries − 100 sent to UCB.
     expect(before.expense[bkash.id]).toBe('100.00');
 

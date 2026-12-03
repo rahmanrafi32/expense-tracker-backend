@@ -428,12 +428,15 @@ export class RecurringExpenseService {
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const paymentDate = dayjs();
       // Paid now, so the wallet already existed; this refuses an archived wallet.
-      if (expense.paymentMethodId)
-        await assertWalletTakesRow(tx, {
-          bookId: expense.bookId,
-          paymentMethodId: expense.paymentMethodId,
-          date: paymentDate.toDate(),
-        });
+      const walletId = expense.paymentMethodId
+        ? (
+            await assertWalletTakesRow(tx, {
+              bookId: expense.bookId,
+              paymentMethodId: expense.paymentMethodId,
+              date: paymentDate.toDate(),
+            })
+          ).walletId
+        : null;
       const updated = await tx.reccuringExpenses.update({
         where: { id },
         data: {
@@ -451,6 +454,7 @@ export class RecurringExpenseService {
           date: paymentDate.toDate(),
           categoryId: expense.categoryId,
           paymentMethodId: expense.paymentMethodId,
+          walletId,
           recurringExpenseId: id,
         },
       });

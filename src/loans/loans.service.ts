@@ -134,7 +134,7 @@ export class LoansService {
       },
     });
     if (!method) throw new BadRequestException('Payment method not found');
-    const postedAt = await assertWalletTakesRow(tx, {
+    const placed = await assertWalletTakesRow(tx, {
       bookId: loan.bookId,
       paymentMethodId: method.id,
       date: payment.postedAt,
@@ -146,8 +146,9 @@ export class LoansService {
         loanId: loan.id,
         type: incoming ? 'INCOME' : 'EXPENSE',
         amount,
-        date: postedAt,
+        date: placed.date,
         paymentMethodId: method.id,
+        walletId: placed.walletId,
         remark: dto.notes ?? `Loan: ${loan.personName}`,
       },
     });

@@ -152,11 +152,7 @@ describe('WalletService.update', () => {
 
       expect(tx.transaction.groupBy).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: {
-            bookId: 'book',
-            paymentMethodId: 'bkash-method',
-            date: { gte: STARTS },
-          },
+          where: { walletId: 'bkash' },
         }),
       );
       expect(walletUpdate(tx)?.archivedAt).toBeInstanceOf(Date);
@@ -220,6 +216,7 @@ describe('WalletService.update', () => {
           amount: new Prisma.Decimal('200'),
           date: STARTS,
           paymentMethodId: 'bkash-method',
+          walletId: 'bkash',
         },
         select: { id: true },
       });

@@ -5,22 +5,9 @@ import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import { TransactionService } from './transaction.service';
 
-const startsAt = new Date('2026-12-02T08:30:00.000Z');
 const WALLETS = [
-  {
-    id: 'city',
-    paymentMethodId: 'city-pm',
-    isMain: true,
-    startsAt: null,
-    paymentMethod: { name: 'City Bank' },
-  },
-  {
-    id: 'bkash',
-    paymentMethodId: 'bkash-pm',
-    isMain: false,
-    startsAt,
-    paymentMethod: { name: 'bKash' },
-  },
+  { id: 'city', isMain: true, paymentMethod: { name: 'City Bank' } },
+  { id: 'bkash', isMain: false, paymentMethod: { name: 'bKash' } },
 ];
 
 const topUp = {
@@ -41,6 +28,7 @@ const ROWS = [
     id: 'top-up',
     type: 'TRANSFER_OUT',
     paymentMethodId: 'city-pm',
+    walletId: null,
     date: new Date('2026-12-02T09:00:00Z'),
     transfer: topUp,
   },
@@ -48,6 +36,7 @@ const ROWS = [
     id: 'lunch',
     type: 'EXPENSE',
     paymentMethodId: 'bkash-pm',
+    walletId: 'bkash',
     date: new Date('2026-12-02T10:00:00Z'),
     transfer: null,
   },
@@ -55,6 +44,7 @@ const ROWS = [
     id: 'morning',
     type: 'EXPENSE',
     paymentMethodId: 'bkash-pm',
+    walletId: null,
     date: new Date('2026-12-02T04:00:00Z'),
     transfer: null,
   },
@@ -110,7 +100,7 @@ describe('GET /transactions with wallets and transfers', () => {
     expect(data.map((row) => [row.id, row.wallet])).toEqual([
       ['top-up', { id: 'city', name: 'City Bank' }],
       ['lunch', { id: 'bkash', name: 'bKash' }],
-      // Paid by bKash before bKash became a wallet: still the main wallet's.
+      // Paid by bKash before bKash became a wallet: no wallet id, so the main wallet's.
       ['morning', { id: 'city', name: 'City Bank' }],
     ]);
     expect(data[0].transfer).toEqual({
@@ -143,27 +133,14 @@ describe('GET /transactions with wallets and transfers', () => {
   it('lists exactly the rows behind a non-main wallet’s balance', async () => {
     const { list, where } = setup();
     await list({ walletId: 'bkash' });
-    expect(where().AND).toEqual([
-      { bookId: 'book', paymentMethodId: 'bkash-pm', date: { gte: startsAt } },
-    ]);
+    expect(where().AND).toEqual([{ walletId: 'bkash' }]);
   });
 
-  it('lists the main wallet as everything the other wallets do not take', async () => {
+  it('lists the main wallet as its own rows and every row without a wallet', async () => {
     const { list, where } = setup();
     await list({ walletId: 'city' });
     expect(where().AND).toEqual([
-      {
-        bookId: 'book',
-        AND: [
-          {
-            OR: [
-              { paymentMethodId: null },
-              { paymentMethodId: { not: 'bkash-pm' } },
-              { date: { lt: startsAt } },
-            ],
-          },
-        ],
-      },
+      { bookId: 'book', OR: [{ walletId: null }, { walletId: 'city' }] },
     ]);
   });
 

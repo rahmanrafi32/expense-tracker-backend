@@ -326,7 +326,7 @@ export class DpsService {
       if (installmentNo > dps.tenureMonths)
         throw new BadRequestException('Every installment is already paid');
       const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
-      const cashDate = await assertWalletTakesRow(tx, {
+      const cash = await assertWalletTakesRow(tx, {
         bookId: dps.bookId,
         paymentMethodId: method.id,
         date: postedAt,
@@ -338,8 +338,9 @@ export class DpsService {
           dpsId: dps.id,
           type: 'EXPENSE',
           amount: total,
-          date: cashDate,
+          date: cash.date,
           paymentMethodId: method.id,
+          walletId: cash.walletId,
           remark: this.remark(
             `DPS installment ${installmentNo}/${dps.tenureMonths} · ${dps.bankName}`,
             dto.notes,
@@ -403,7 +404,7 @@ export class DpsService {
           'A DPS matures on its maturity date. Close it as encashed instead.',
         );
       const method = await this.paymentMethod(tx, userId, dto.paymentMethodId);
-      const cashDate = await assertWalletTakesRow(tx, {
+      const cash = await assertWalletTakesRow(tx, {
         bookId: dps.bookId,
         paymentMethodId: method.id,
         date: postedAt,
@@ -415,8 +416,9 @@ export class DpsService {
           dpsId: dps.id,
           type: 'INCOME',
           amount,
-          date: cashDate,
+          date: cash.date,
           paymentMethodId: method.id,
+          walletId: cash.walletId,
           remark: this.remark(
             `DPS ${dto.kind === DpsStatus.MATURED ? 'maturity' : 'encashment'} · ${dps.bankName}`,
             dto.notes,

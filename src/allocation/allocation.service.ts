@@ -1,3 +1,4 @@
+import { walletIdOfMethod } from '../wallet/wallet-guard';
 import {
   BadRequestException,
   Injectable,
@@ -284,11 +285,17 @@ export class AllocationService {
           sourceTransactionId,
           transfer,
         );
+        const repaymentWalletId = await walletIdOfMethod(tx, {
+          bookId,
+          paymentMethodId: repaymentMethodId,
+          date: allocationDate,
+        });
         const emergencyFund = await tx.emergencyFund.create({
           data: {
             bookId,
             categoryId: EMERGENCY_REPAYMENT_CATEGORY_ID,
             paymentMethodId: repaymentMethodId,
+            walletId: repaymentWalletId,
             type: 'REPAYMENT',
             amount: emergencyAllocation,
             remark: 'Automatic emergency fund repayment',
@@ -316,6 +323,7 @@ export class AllocationService {
               date: allocationDate,
               categoryId: EMERGENCY_REPAYMENT_CATEGORY_ID,
               paymentMethodId: repaymentMethodId,
+              walletId: repaymentWalletId,
               emergencyFundId: emergencyFund.id,
             },
           });

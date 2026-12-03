@@ -28,6 +28,7 @@ function setup({
       findMany: jest.fn().mockResolvedValue(existing),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       create: jest.fn().mockResolvedValue({ id: 'wallet' }),
+      update: jest.fn().mockResolvedValue({ id: 'wallet' }),
     },
     transaction: {
       create: jest.fn().mockResolvedValue({ id: 'opening' }),
@@ -122,6 +123,7 @@ describe('WalletService.create', () => {
         amount: new Prisma.Decimal('200.50'),
         date: NOW,
         paymentMethodId: BKASH,
+        walletId: 'wallet',
       },
       select: { id: true },
     });
@@ -132,10 +134,14 @@ describe('WalletService.create', () => {
           isDefault: false,
           sortOrder: 1,
           startsAt: NOW,
-          openingTransactionId: 'opening',
         }) as unknown,
       }),
     );
+    // The opening row names the wallet, so the wallet is linked to it afterwards.
+    expect(tx.bookWallet.update).toHaveBeenCalledWith({
+      where: { id: 'wallet' },
+      data: { openingTransactionId: 'opening' },
+    });
     expect(balance.updateBookBalance).toHaveBeenCalledWith(tx, BOOK);
   });
 
