@@ -194,6 +194,7 @@ export class RecurringExpenseService {
       include: {
         category: { select: { id: true, name: true } },
         paymentMethod: { select: { id: true, name: true } },
+        wallet: { select: { id: true, name: true } },
         sinkingFund: {
           select: {
             id: true,
@@ -219,6 +220,9 @@ export class RecurringExpenseService {
 
       category: b.category,
       paymentMethod: b.paymentMethod,
+      // The wallet it is paid from; null for the book's main wallet.
+      walletId: b.walletId,
+      wallet: b.wallet,
       sinkingFund: b.sinkingFund,
 
       ...this.computeExpenseDisplay(b, now),
