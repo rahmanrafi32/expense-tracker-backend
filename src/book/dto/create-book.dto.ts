@@ -6,11 +6,43 @@ import {
   IsOptional,
   IsEnum,
   IsDecimal,
+  Matches,
+  MaxLength,
+  ValidateNested,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BookType } from '@prisma/client';
+import { BookType, WalletKind } from '@prisma/client';
 import { Currency } from '../enums/currency.enum';
+
+/** The book's main wallet: the account its money is in. Created with the book. */
+export class MainWalletDto {
+  @ApiProperty({ example: 'City Bank' })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'Enter the wallet’s name' })
+  @MaxLength(50)
+  name: string;
+
+  @ApiPropertyOptional({ enum: WalletKind, default: WalletKind.OTHER })
+  @IsOptional()
+  @IsEnum(WalletKind)
+  kind?: WalletKind;
+
+  @ApiPropertyOptional({
+    example: '50000.00',
+    description:
+      'The amount in the account today. Recorded as an opening balance: it raises the book’s balance and is not income.',
+  })
+  @IsOptional()
+  @Matches(/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/, {
+    message:
+      'Opening balance must be a non-negative amount with up to 2 decimals',
+  })
+  openingBalance?: string;
+}
 
 export class CreateBookDto {
   @ApiProperty({ example: 'Monthly Budget', description: 'Name of the book' })
@@ -62,4 +94,14 @@ export class CreateBookDto {
   @IsOptional()
   @IsEnum(BookType)
   type?: BookType;
+
+  @ApiProperty({
+    type: MainWalletDto,
+    description:
+      'Every book has a main wallet. The book and the wallet are created together, or neither is.',
+  })
+  @ValidateNested()
+  @Type(() => MainWalletDto)
+  @IsNotEmpty({ message: 'Add the book’s main wallet' })
+  mainWallet: MainWalletDto;
 }

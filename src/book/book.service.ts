@@ -3,14 +3,18 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, TransactionType } from '@prisma/client';
+import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import { CreateBookDto } from './dto/create-book.dto';
 import { UpdateBookDto } from './dto/update-book.dto';
 
 @Injectable()
 export class BookService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private readonly balance: BalanceService,
+  ) {}
 
   async create(createBookDto: CreateBookDto) {
     const user = await this.prisma.user.findUnique({
@@ -21,16 +25,53 @@ export class BookService {
       throw new NotFoundException(`User not found`);
     }
 
-    return this.prisma.book.create({
-      data: {
-        name: createBookDto.name,
-        userId: createBookDto.userId,
-        currency: createBookDto.currency,
-        monthlyIncome: createBookDto.monthlyIncome
-          ? new Prisma.Decimal(createBookDto.monthlyIncome)
-          : new Prisma.Decimal(0),
-        type: createBookDto.type,
-      },
+    const { mainWallet } = createBookDto;
+    const openingBalance = new Prisma.Decimal(mainWallet.openingBalance ?? 0);
+
+    // One transaction: a failure anywhere leaves neither a book nor a wallet.
+    return this.prisma.$transaction(async (tx) => {
+      const book = await tx.book.create({
+        data: {
+          name: createBookDto.name,
+          userId: createBookDto.userId,
+          currency: createBookDto.currency,
+          monthlyIncome: createBookDto.monthlyIncome
+            ? new Prisma.Decimal(createBookDto.monthlyIncome)
+            : new Prisma.Decimal(0),
+          type: createBookDto.type,
+        },
+      });
+      const wallet = await tx.bookWallet.create({
+        data: {
+          bookId: book.id,
+          name: mainWallet.name,
+          kind: mainWallet.kind,
+          isMain: true,
+          isDefault: true,
+          sortOrder: 0,
+        },
+        select: { id: true },
+      });
+      if (openingBalance.isZero()) return book;
+
+      // The money already in the account: a neutral row in the main wallet, never income.
+      // A new book has no history, so this is the only way a main wallet gets one.
+      const opening = await tx.transaction.create({
+        data: {
+          bookId: book.id,
+          type: TransactionType.OPENING_BALANCE,
+          amount: openingBalance,
+          date: book.createdAt,
+          walletId: wallet.id,
+        },
+        select: { id: true },
+      });
+      await tx.bookWallet.update({
+        where: { id: wallet.id },
+        data: { openingTransactionId: opening.id },
+      });
+      await this.balance.updateBookBalance(tx, book.id);
+      return tx.book.findUniqueOrThrow({ where: { id: book.id } });
     });
   }
 

@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import dayjs from 'dayjs';
 import { AllocationService } from '../allocation/allocation.service';
 import { BalanceService } from '../balance/balance.service';
+import { BookService } from '../book/book.service';
 import { CashFlowService } from '../cash-flow/cash-flow.service';
 import { PrismaService } from '../database/prisma.service';
 import {
@@ -69,6 +70,7 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
       insights: new InsightsService(db),
       cashFlow: new CashFlowService(db, new SpendingTrendsService(db)),
       methods: new PaymentMethodService(db),
+      books: new BookService(db, balance),
     };
   }
 
@@ -623,5 +625,44 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
     expect(await prisma.bookWallet.count({ where: { bookId: expense } })).toBe(
       0,
     );
+  });
+
+  it('creates a book with its main wallet and opening balance, or nothing at all', async () => {
+    const created = await services.books.create({
+      name: 'New Expense',
+      userId,
+      mainWallet: {
+        name: 'City Bank',
+        kind: 'BANK',
+        openingBalance: '50000.00',
+      },
+    });
+    expect(await total(created.id)).toBe('50000.00');
+    expect(await balances(created.id)).toEqual({
+      total: '50000.00',
+      'City Bank': '50000.00',
+    });
+    const [main] = (
+      await services.wallets.findAll(userId, { bookId: created.id })
+    ).wallets;
+    expect(main).toMatchObject({ isMain: true, isDefault: true, kind: 'BANK' });
+    // The money already in the account is not this month's income.
+    expect(
+      await services.insights.getMonthlyOverview(userId, {
+        bookId: created.id,
+        ...thisMonth(),
+      }),
+    ).toMatchObject({ totalIncome: 0, closingBalance: 50000 });
+
+    // The wallet fails in the database (an unknown kind): the book is not kept either.
+    const booksBefore = await prisma.book.count({ where: { userId } });
+    await expect(
+      services.books.create({
+        name: 'Broken',
+        userId,
+        mainWallet: { name: 'Nowhere', kind: 'NOPE' as never },
+      }),
+    ).rejects.toThrow();
+    expect(await prisma.book.count({ where: { userId } })).toBe(booksBefore);
   });
 });

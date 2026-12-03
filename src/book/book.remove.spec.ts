@@ -1,4 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
+import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
 import { BookService } from './book.service';
 
@@ -25,7 +26,10 @@ function setup() {
     $transaction: (work: (client: typeof tx) => Promise<unknown>) => work(tx),
   };
   return {
-    service: new BookService(prisma as unknown as PrismaService),
+    service: new BookService(
+      prisma as unknown as PrismaService,
+      {} as BalanceService,
+    ),
     tx,
     calls,
   };
