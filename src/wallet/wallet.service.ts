@@ -111,11 +111,15 @@ export class WalletService {
 
       const existing = await tx.bookWallet.findMany({
         where: { bookId: dto.bookId },
-        select: { paymentMethodId: true, sortOrder: true },
+        select: { id: true, paymentMethodId: true, sortOrder: true },
       });
-      if (
-        existing.some((wallet) => wallet.paymentMethodId === paymentMethod.id)
-      ) {
+      const duplicate = existing.find(
+        (wallet) => wallet.paymentMethodId === paymentMethod.id,
+      );
+      // A copy of this create sent at the same time got the lock first: return its wallet.
+      if (duplicate && dto.id !== undefined && duplicate.id === dto.id)
+        return duplicate.id;
+      if (duplicate) {
         throw new ConflictException(
           'This payment method is already a wallet in this book',
         );

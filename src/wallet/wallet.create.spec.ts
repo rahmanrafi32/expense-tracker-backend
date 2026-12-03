@@ -15,7 +15,7 @@ const BOOK = '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a';
 const BKASH = '99348009-2d8d-4617-b56a-2871ec12b13d';
 const VIEW = { id: 'wallet' } as WalletView;
 
-type Existing = { paymentMethodId: string; sortOrder: number };
+type Existing = { id?: string; paymentMethodId: string; sortOrder: number };
 
 function setup({
   existing = [],
@@ -170,6 +170,18 @@ describe('WalletService.create', () => {
       ConflictException,
     );
     expect(tx.bookWallet.create).not.toHaveBeenCalled();
+  });
+
+  it('returns the wallet of a copy of the same create that got the book lock first', async () => {
+    const { tx, service, findOne } = setup({
+      existing: [{ id: 'client-id', paymentMethodId: BKASH, sortOrder: 0 }],
+    });
+
+    await service.create('user', dto({ id: 'client-id' }));
+
+    expect(findOne).toHaveBeenCalledWith('user', 'client-id');
+    expect(tx.bookWallet.create).not.toHaveBeenCalled();
+    expect(tx.transaction.create).not.toHaveBeenCalled();
   });
 
   it('rejects a book or payment method the user does not own', async () => {
