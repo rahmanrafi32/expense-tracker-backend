@@ -58,10 +58,17 @@ const toUcb: CreateTransferDto = {
   toPaymentMethodId: UCB_ACCOUNT,
 };
 
+type StartedWallet = Wallet & { startsAt: Date };
+
 function setup({
   books = [expenseBook, ucbBook],
   wallets = {},
   startedLater = null,
+}: {
+  books?: Book[];
+  wallets?: Record<string, Wallet | null>;
+  /** What the wallet guard finds: a wallet that started after the transfer date. */
+  startedLater?: StartedWallet | null;
 } = {}) {
   const calls: string[] = [];
   const tx = {
@@ -325,6 +332,7 @@ describe('POST /transfers', () => {
     const { tx, service } = setup({
       startedLater: {
         startsAt: new Date('2026-12-02T12:00:00.000Z'),
+        archivedAt: null,
         paymentMethod: { name: 'bKash' },
       },
     });
