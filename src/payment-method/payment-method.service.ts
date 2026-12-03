@@ -4,9 +4,12 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { createWithClientId } from '../common/client-id';
 import { CreatePaymentMethodDto } from './dto/create-payment-method.dto';
+
+const IN_USE = 'This payment method is in use and cannot be deleted';
 
 @Injectable()
 export class PaymentMethodService {
@@ -121,19 +124,65 @@ export class PaymentMethodService {
       );
     }
 
-    const transactionCount = await this.prisma.transaction.count({
-      where: { paymentMethodId: paymentMethodId },
-    });
+    await this.assertUnused(paymentMethodId);
 
-    if (transactionCount > 0) {
+    try {
+      return await this.prisma.paymentMethod.delete({
+        where: { id: paymentMethodId },
+      });
+    } catch (error) {
+      // Something started using it after the checks above.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new BadRequestException(IN_USE);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Refuses to delete a payment method that anything still points at. Wallets, transfers and
+   * emergency entries keep their method (the database refuses the delete), and transactions
+   * would lose theirs.
+   */
+  private async assertUnused(paymentMethodId: string) {
+    const [wallets, transfers, transactions, emergencyEntries] =
+      await this.prisma.$transaction([
+        this.prisma.bookWallet.count({ where: { paymentMethodId } }),
+        this.prisma.transfer.count({
+          where: {
+            OR: [
+              { fromPaymentMethodId: paymentMethodId },
+              { toPaymentMethodId: paymentMethodId },
+            ],
+          },
+        }),
+        this.prisma.transaction.count({ where: { paymentMethodId } }),
+        this.prisma.emergencyFund.count({ where: { paymentMethodId } }),
+      ]);
+
+    if (wallets > 0) {
+      throw new BadRequestException(
+        'This payment method is a wallet in one of your books. Delete that wallet first',
+      );
+    }
+    if (transfers > 0) {
+      throw new BadRequestException(
+        'Cannot delete a payment method that is used by transfers',
+      );
+    }
+    if (transactions > 0) {
       throw new BadRequestException(
         'Cannot delete payment method that is being used in transactions',
       );
     }
-
-    return this.prisma.paymentMethod.delete({
-      where: { id: paymentMethodId },
-    });
+    if (emergencyEntries > 0) {
+      throw new BadRequestException(
+        'Cannot delete a payment method that is used by emergency fund entries',
+      );
+    }
   }
 
   async updateUserPaymentMethod(
