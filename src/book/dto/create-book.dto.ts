@@ -51,13 +51,14 @@ export class CreateBookDto {
   @MinLength(3, { message: 'Book name must be at least 3 characters long' })
   name: string;
 
-  @ApiProperty({
-    example: '00000000-0000-4000-8000-000000000000',
-    description: 'User UUID',
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'Ignored: the book always belongs to the signed-in user. Accepted so older clients keep working.',
   })
-  @IsNotEmpty({ message: 'User ID is required' })
+  @IsOptional()
   @IsUUID('4', { message: 'User ID must be a valid UUID' })
-  userId: string;
+  userId?: string;
 
   @ApiProperty({
     example: 'BDT',

@@ -42,7 +42,6 @@ function setup({ walletFails = false } = {}) {
 
 const dto = (mainWallet: CreateBookDto['mainWallet']): CreateBookDto => ({
   name: 'Expense',
-  userId: USER,
   mainWallet,
 });
 
@@ -50,7 +49,7 @@ describe('BookService.create', () => {
   it('creates the book and its main wallet in one transaction', async () => {
     const { tx, prisma, balance, service } = setup();
 
-    await service.create(dto({ name: 'City Bank', kind: 'BANK' }));
+    await service.create(USER, dto({ name: 'City Bank', kind: 'BANK' }));
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(tx.bookWallet.create).toHaveBeenCalledWith({
@@ -73,6 +72,7 @@ describe('BookService.create', () => {
     const { tx, balance, service } = setup();
 
     const book = await service.create(
+      USER,
       dto({ name: 'City Bank', openingBalance: '50000.00' }),
     );
 
@@ -96,9 +96,39 @@ describe('BookService.create', () => {
 
   it('fails as a whole when the wallet cannot be created', async () => {
     const { service } = setup({ walletFails: true });
-    await expect(service.create(dto({ name: 'City Bank' }))).rejects.toThrow(
-      'wallet failed',
+    await expect(
+      service.create(USER, dto({ name: 'City Bank' })),
+    ).rejects.toThrow('wallet failed');
+  });
+});
+
+describe('Book ownership', () => {
+  it('gives a new book to the signed-in user, not a userId in the body', async () => {
+    const { tx, prisma, service } = setup();
+    await service.create(USER, {
+      ...dto({ name: 'City Bank' }),
+      userId: '11111111-2222-4333-8444-555555555555',
+    });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: USER },
+    });
+    expect(tx.book.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: USER }) as unknown,
+    });
+  });
+
+  it('reports another user’s book as not found', async () => {
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const service = new BookService(
+      { book: { findFirst } } as unknown as PrismaService,
+      {} as BalanceService,
     );
+    await expect(service.findOwned('book', USER)).rejects.toThrow(
+      'Book with id book not found',
+    );
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: 'book', userId: USER },
+    });
   });
 });
 
@@ -109,7 +139,7 @@ describe('CreateBookDto', () => {
     );
 
   it('requires the main wallet with a name', async () => {
-    const base = { name: 'Expense', userId: USER };
+    const base = { name: 'Expense' };
     expect(await check(base)).toEqual(['mainWallet']);
     expect(await check({ ...base, mainWallet: { name: '  ' } })).toEqual([
       'mainWallet',

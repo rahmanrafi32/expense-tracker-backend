@@ -628,9 +628,8 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
   });
 
   it('creates a book with its main wallet and opening balance, or nothing at all', async () => {
-    const created = await services.books.create({
+    const created = await services.books.create(userId, {
       name: 'New Expense',
-      userId,
       mainWallet: {
         name: 'City Bank',
         kind: 'BANK',
@@ -657,9 +656,8 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
     // The wallet fails in the database (an unknown kind): the book is not kept either.
     const booksBefore = await prisma.book.count({ where: { userId } });
     await expect(
-      services.books.create({
+      services.books.create(userId, {
         name: 'Broken',
-        userId,
         mainWallet: { name: 'Nowhere', kind: 'NOPE' as never },
       }),
     ).rejects.toThrow();

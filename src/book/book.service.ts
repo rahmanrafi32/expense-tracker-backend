@@ -16,9 +16,9 @@ export class BookService {
     private readonly balance: BalanceService,
   ) {}
 
-  async create(createBookDto: CreateBookDto) {
+  async create(userId: string, createBookDto: CreateBookDto) {
     const user = await this.prisma.user.findUnique({
-      where: { id: createBookDto.userId },
+      where: { id: userId },
     });
 
     if (!user) {
@@ -33,7 +33,7 @@ export class BookService {
       const book = await tx.book.create({
         data: {
           name: createBookDto.name,
-          userId: createBookDto.userId,
+          userId,
           currency: createBookDto.currency,
           monthlyIncome: createBookDto.monthlyIncome
             ? new Prisma.Decimal(createBookDto.monthlyIncome)
@@ -85,6 +85,17 @@ export class BookService {
   async findOne(id: string) {
     const book = await this.prisma.book.findUnique({
       where: { id },
+    });
+    if (!book) {
+      throw new NotFoundException(`Book with id ${id} not found`);
+    }
+    return book;
+  }
+
+  /** A book of the user's; another user's book is reported as not found. */
+  async findOwned(id: string, userId: string) {
+    const book = await this.prisma.book.findFirst({
+      where: { id, userId },
     });
     if (!book) {
       throw new NotFoundException(`Book with id ${id} not found`);

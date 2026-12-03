@@ -6,7 +6,6 @@ import {
   Param,
   Patch,
   Delete,
-  Query,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -30,22 +29,30 @@ export class BookController {
   @Post('create')
   @ApiOperation({ summary: 'Create a book' })
   @ApiResponse({ status: 201, description: 'Book created' })
-  create(@Body() createBookDto: CreateBookDto) {
-    return this.bookService.create(createBookDto);
+  create(
+    @Body() createBookDto: CreateBookDto,
+    @Request() req: { user?: { userId: string } },
+  ) {
+    // The owner is the signed-in user; a userId in the body is ignored.
+    return this.bookService.create(req.user?.userId ?? '', createBookDto);
   }
 
   @Get()
-  @ApiOperation({ summary: 'Get books for a user' })
+  @ApiOperation({ summary: "Get the signed-in user's books" })
   @ApiResponse({ status: 200, description: 'List of books' })
-  findAll(@Query('userId') userId: string) {
-    return this.bookService.findAllByUser(userId);
+  findAll(@Request() req: { user?: { userId: string } }) {
+    // Older clients send ?userId=; it is ignored, so nobody can list another user's books.
+    return this.bookService.findAllByUser(req.user?.userId ?? '');
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get a book by id' })
   @ApiResponse({ status: 200, description: 'Book details' })
-  findOne(@Param('id') id: string) {
-    return this.bookService.findOne(id);
+  findOne(
+    @Param('id') id: string,
+    @Request() req: { user?: { userId: string } },
+  ) {
+    return this.bookService.findOwned(id, req.user?.userId ?? '');
   }
 
   @Patch(':id')
