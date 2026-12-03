@@ -1,5 +1,7 @@
 import { LoansModule } from './loans/loans.module';
 import { DpsModule } from './dps/dps.module';
+import { TransferModule } from './transfer/transfer.module';
+import { WalletModule } from './wallet/wallet.module';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { UserModule } from './user/user.module';
@@ -102,6 +104,8 @@ async function bootstrap() {
       PaymentMethodModule,
       LoansModule,
       DpsModule,
+      WalletModule,
+      TransferModule,
     ],
   });
   SwaggerModule.setup('api/docs', app, document);
