@@ -85,8 +85,36 @@ export class BookService {
         'You are not authorized to delete this book',
       );
     }
-    return this.prisma.book.delete({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      // Waits for transfers into or out of the book that are being saved, so none is missed.
+      await tx.$queryRaw`SELECT "id" FROM "Book" WHERE "id" = ${id} FOR UPDATE`;
+      await keepNameOnTransfers(tx, id, book.name);
+      // Cascades remove the book's transfer legs, fee rows and wallets; its transfers lose this side.
+      const deleted = await tx.book.delete({ where: { id } });
+      // A transfer inside this book, or whose other book is gone too, has nothing left to show.
+      await tx.transfer.deleteMany({
+        where: { userId: book.userId, fromBookId: null, toBookId: null },
+      });
+      return deleted;
     });
   }
+}
+
+/**
+ * Copies a book's name onto its transfers before it is deleted, so the other book's leg can
+ * still say where the money went or came from.
+ */
+async function keepNameOnTransfers(
+  tx: Prisma.TransactionClient,
+  bookId: string,
+  name: string,
+) {
+  await tx.transfer.updateMany({
+    where: { fromBookId: bookId },
+    data: { deletedFromBookName: name },
+  });
+  await tx.transfer.updateMany({
+    where: { toBookId: bookId },
+    data: { deletedToBookName: name },
+  });
 }
