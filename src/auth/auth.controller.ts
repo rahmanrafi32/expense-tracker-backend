@@ -13,10 +13,8 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { CreateUserDto } from '../user/dto/create-user.dto';
 import { CommonResponse } from '../common';
-import {
-  type UserLoginCredentials,
-  type UserValidationResult,
-} from './types/auth.types';
+import { type UserValidationResult } from './types/auth.types';
+import { LoginDto } from './dto/login.dto';
 import {
   RequestPasswordResetDto,
   ResetPasswordDto,
@@ -43,8 +41,11 @@ export class AuthController {
   }
 
   @Post('login')
+  @ApiOperation({ summary: 'Log in and set auth cookies' })
+  @ApiResponse({ status: 200, description: 'Login successful' })
+  @ApiResponse({ status: 401, description: 'Invalid credentials' })
   async login(
-    @Body() body: UserLoginCredentials,
+    @Body() body: LoginDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<CommonResponse> {
     const user: UserValidationResult | null =

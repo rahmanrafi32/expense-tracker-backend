@@ -154,6 +154,10 @@ Signup body:
 ```
 
 Password must be at least six characters and contain a special character. Email addresses must be valid and unique.
+Signup returns the same `201` reply, with no user data, whether or not the email
+is already registered, so the endpoint can't be used to find out who has an
+account. Login likewise takes the same time for an unknown email as for a wrong
+password.
 
 Login body:
 
@@ -176,10 +180,9 @@ Refresh tokens are stored as SHA-256 hashes, expire after `JWT_REFRESH_TOKEN_EXP
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/user/get/all-users` | List users |
-| `GET` | `/user/get/:id` | Get a user by ID |
-| `PATCH` | `/user/update/:id` | Partially update profile fields |
-| `DELETE` | `/user/delete/:id` | Delete a user and related data |
+| `GET` | `/user/me` | Get the signed-in user |
+| `PATCH` | `/user/me` | Partially update the signed-in user's profile fields (not email or password) |
+| `DELETE` | `/user/me` | Delete the signed-in user and related data |
 
 Passwords are never returned. User deletion cascades related books, tokens, categories, and payment methods according to the data model.
 
@@ -539,7 +542,8 @@ Insights routes require the access-token cookie and validate book ownership.
 
 ## Swagger and API discovery
 
-Swagger UI: `http://localhost:3000/api/docs`.
+Swagger UI: `http://localhost:3000/api/docs`. It is not served when
+`NODE_ENV=production`.
 
 Use the auth cookies from login when calling protected routes. Swagger's
 Bearer authorization control is metadata for the JWT scheme; the runtime

@@ -4,21 +4,28 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
+
+/** Hashing first gives both sides the same length for timingSafeEqual. */
+const digest = (value: string): Buffer =>
+  createHash('sha256').update(value).digest();
 
 @Injectable()
 export class CronGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
 
-    const authorization = request.get('authorization');
+    const authorization = request.get('authorization') ?? '';
     const expectedToken = process.env.CRON_SECRET;
 
     if (!expectedToken) {
       throw new Error('CRON_SECRET is not configured');
     }
 
-    if (authorization !== `Bearer ${expectedToken}`) {
+    if (
+      !timingSafeEqual(digest(authorization), digest(`Bearer ${expectedToken}`))
+    ) {
       throw new UnauthorizedException();
     }
 
