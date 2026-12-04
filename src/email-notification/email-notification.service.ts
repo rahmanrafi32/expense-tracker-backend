@@ -28,7 +28,7 @@ export class EmailNotificationService {
       process.env.MAIL_FROM || 'HisabWise <no-reply@minhazurrahman.me>';
 
     this.projectLogo = readFileSync(
-      join(process.cwd(), 'src/assets/project-logo.png'),
+      join(__dirname, '..', 'assets', 'project-logo.png'),
     );
   }
 
