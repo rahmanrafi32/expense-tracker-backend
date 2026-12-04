@@ -174,10 +174,9 @@ Refresh tokens are stored as SHA-256 hashes, expire after `JWT_REFRESH_TOKEN_EXP
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/user/get/all-users` | List users |
-| `GET` | `/user/get/:id` | Get a user by ID |
-| `PATCH` | `/user/update/:id` | Partially update profile fields |
-| `DELETE` | `/user/delete/:id` | Delete a user and related data |
+| `GET` | `/user/me` | Get the signed-in user |
+| `PATCH` | `/user/me` | Partially update the signed-in user's profile fields (not email or password) |
+| `DELETE` | `/user/me` | Delete the signed-in user and related data |
 
 Passwords are never returned. User deletion cascades related books, tokens, categories, and payment methods according to the data model.
 

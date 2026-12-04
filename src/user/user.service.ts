@@ -12,10 +12,6 @@ export class UserService {
     private readonly cloudinaryService: CloudinaryService,
   ) {}
 
-  async findAll() {
-    return this.prisma.user.findMany();
-  }
-
   async findOne(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
@@ -27,13 +23,10 @@ export class UserService {
     return user;
   }
 
-  async findByEmail(email: string) {
-    return this.prisma.user.findUnique({ where: { email } });
-  }
-
   async update(id: string, updateUserDto: UpdateUserDto) {
     const user = await this.prisma.user.findUnique({
       where: { id },
+      select: { profilePic: true },
     });
 
     if (!user) {
@@ -41,20 +34,16 @@ export class UserService {
     }
 
     const oldProfilePic = user.profilePic;
-    console.log('oldProfilePic', oldProfilePic);
     const newProfilePic = updateUserDto.profilePic;
-    console.log('newProfilePic', newProfilePic);
 
     const updatedUser = await this.prisma.user.update({
       where: { id },
       data: updateUserDto,
+      omit: { password: true },
     });
-
-    console.log('updatedUser', updatedUser.profilePic);
 
     if (oldProfilePic && newProfilePic && oldProfilePic !== newProfilePic) {
       try {
-        console.log('on delete old profile pic', oldProfilePic);
         await this.cloudinaryService.deleteImage(oldProfilePic);
       } catch (error) {
         this.logger.error(
@@ -69,6 +58,7 @@ export class UserService {
   async remove(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
+      select: { profilePic: true },
     });
 
     if (!user) {
@@ -79,6 +69,7 @@ export class UserService {
 
     const deletedUser = await this.prisma.user.delete({
       where: { id },
+      omit: { password: true },
     });
 
     if (profilePic) {

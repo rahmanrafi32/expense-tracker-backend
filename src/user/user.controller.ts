@@ -3,10 +3,9 @@ import {
   Get,
   Body,
   Patch,
-  Param,
   Delete,
   UseGuards,
-  Request,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -17,37 +16,36 @@ import {
 import { UserService } from './user.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AuthGuard } from '@nestjs/passport';
+import type { AuthenticatedRequest } from '../common';
+
 @Controller('user')
 @ApiTags('User')
 @ApiBearerAuth('jwt')
 @UseGuards(AuthGuard('jwt'))
 export class UserController {
   constructor(private readonly userService: UserService) {}
-  @Get('get/all-users')
-  @ApiOperation({ summary: 'Get all users' })
-  @ApiResponse({ status: 200, description: 'List of users' })
-  findAll() {
-    return this.userService.findAll();
-  }
 
-  @Get('get/:id')
-  @ApiOperation({ summary: 'Get user by id' })
+  @Get('me')
+  @ApiOperation({ summary: 'Get the signed-in user' })
   @ApiResponse({ status: 200, description: 'User details' })
-  findOne(@Param('id') id: string) {
-    return this.userService.findOne(id);
+  findMe(@Req() request: AuthenticatedRequest) {
+    return this.userService.findOne(request.user.userId);
   }
 
-  @Patch('update/:id')
-  @ApiOperation({ summary: 'Update a user by id' })
+  @Patch('me')
+  @ApiOperation({ summary: 'Update the signed-in user' })
   @ApiResponse({ status: 200, description: 'Updated user' })
-  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserDto) {
-    return this.userService.update(id, updateUserDto);
+  updateMe(
+    @Req() request: AuthenticatedRequest,
+    @Body() updateUserDto: UpdateUserDto,
+  ) {
+    return this.userService.update(request.user.userId, updateUserDto);
   }
 
-  @Delete('delete/:id')
-  @ApiOperation({ summary: 'Delete a user by id' })
+  @Delete('me')
+  @ApiOperation({ summary: 'Delete the signed-in user' })
   @ApiResponse({ status: 200, description: 'Deleted user' })
-  remove(@Param('id') id: string) {
-    return this.userService.remove(id);
+  removeMe(@Req() request: AuthenticatedRequest) {
+    return this.userService.remove(request.user.userId);
   }
 }
