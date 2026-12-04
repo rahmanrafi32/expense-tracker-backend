@@ -20,6 +20,7 @@ import type { NextFunction, Request, Response } from 'express';
 const allowedOrigins = new Set([
   'https://salmon-forest-0428d1000.7.azurestaticapps.net',
   'https://expense.minhazurrahman.me',
+  'https://expense-sit.minhazurrahman.me',
   'http://localhost:4173',
   'http://localhost:5173',
 ]);
