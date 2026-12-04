@@ -152,6 +152,10 @@ Signup body:
 ```
 
 Password must be at least six characters and contain a special character. Email addresses must be valid and unique.
+Signup returns the same `201` reply, with no user data, whether or not the email
+is already registered, so the endpoint can't be used to find out who has an
+account. Login likewise takes the same time for an unknown email as for a wrong
+password.
 
 Login body:
 

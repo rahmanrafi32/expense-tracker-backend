@@ -14,10 +14,15 @@ import {
 import { createHash, randomBytes } from 'crypto';
 import { EmailNotificationService } from '../email-notification/email-notification.service';
 import dayjs from 'dayjs';
+import { Prisma } from '@prisma/client';
+
+/** Same reply whether or not the email already has an account. */
+const SIGNUP_MESSAGE = 'Account created. Please sign in.';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private dummyPasswordHash?: Promise<string>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -30,12 +35,22 @@ export class AuthService {
     pass: string,
   ): Promise<UserValidationResult | null> {
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (user && (await compare(pass, user.password))) {
+    if (!user) {
+      // Compare anyway, so an unknown email takes as long as a wrong password.
+      await compare(pass, await this.getDummyPasswordHash());
+      return null;
+    }
+    if (await compare(pass, user.password)) {
       const { password, ...result } = user;
       void password;
       return result;
     }
     return null;
+  }
+
+  private getDummyPasswordHash(): Promise<string> {
+    this.dummyPasswordHash ??= hash(randomBytes(16).toString('hex'), 10);
+    return this.dummyPasswordHash;
   }
 
   async getUserById(userId: string): Promise<CommonResponse> {
@@ -92,36 +107,27 @@ export class AuthService {
 
   async signup(createUserDto: CreateUserDto): Promise<CommonResponse> {
     try {
-      const existingUser = await this.prisma.user.findUnique({
-        where: { email: createUserDto.email },
-      });
-      if (existingUser) {
-        return new CommonResponse(
-          false,
-          HttpStatus.CONFLICT,
-          'Email already in use',
-        );
-      }
-
+      // Hash first and let the unique email constraint decide, so a taken
+      // email gets the same reply, in the same time, as a new one.
       const hashedPassword = await hash(createUserDto.password, 10);
 
-      const user = await this.prisma.user.create({
+      await this.prisma.user.create({
         data: {
           ...createUserDto,
           password: hashedPassword,
         },
+        select: { id: true },
       });
 
-      const { password, ...userWithoutPassword } = user;
-      void password;
-
-      return new CommonResponse(
-        true,
-        HttpStatus.CREATED,
-        'User registered successfully',
-        userWithoutPassword,
-      );
+      return new CommonResponse(true, HttpStatus.CREATED, SIGNUP_MESSAGE);
     } catch (error: unknown) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return new CommonResponse(true, HttpStatus.CREATED, SIGNUP_MESSAGE);
+      }
+
       this.logFailure('Signup failed', error);
       return new CommonResponse(
         false,
