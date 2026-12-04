@@ -33,8 +33,6 @@ export class CloudinaryService {
         throw new Error('Invalid response received from Cloudinary');
       }
 
-      console.log('Cloudinary delete result:', rawResult);
-
       if (rawResult.result !== 'ok' && rawResult.result !== 'not found') {
         throw new Error(
           `Cloudinary failed to delete "${publicId}": ${
@@ -45,8 +43,6 @@ export class CloudinaryService {
         );
       }
     } catch (error: unknown) {
-      console.error('Cloudinary delete error:', error);
-
       if (error instanceof Error) {
         throw error;
       }

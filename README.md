@@ -463,7 +463,8 @@ Insights routes require the access-token cookie and validate book ownership.
 
 ## Swagger and API discovery
 
-Swagger UI: `http://localhost:3000/api/docs`.
+Swagger UI: `http://localhost:3000/api/docs`. It is not served when
+`NODE_ENV=production`.
 
 Use the auth cookies from login when calling protected routes. Swagger's
 Bearer authorization control is metadata for the JWT scheme; the runtime

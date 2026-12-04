@@ -5,6 +5,7 @@ import { join } from 'path';
 import { Prisma } from '@prisma/client';
 import dayjs from 'dayjs';
 import { formatLocalDate } from '../utils/date';
+import { escapeHtml } from '../utils/html';
 
 interface SendEmailOptions {
   to: string;
@@ -264,7 +265,7 @@ If you didn't request a password reset, you can safely ignore this email.
                         color:#18181b;
                       "
                     >
-                      ${payment.name}
+                      ${escapeHtml(payment.name)}
                     </span>
 
                     <span
@@ -378,7 +379,7 @@ Open HisabWise to review your upcoming payments and cash flow.
             line-height:1.6;
           "
         >
-          Hi ${firstName}, ${message}
+          Hi ${escapeHtml(firstName)}, ${message}
         </p>
 
         ${paymentRows}

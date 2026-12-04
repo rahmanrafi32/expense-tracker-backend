@@ -9,7 +9,11 @@ import { TransactionModule } from './transaction/transaction.module';
 import { CategoryModule } from './category/category.module';
 import { PaymentMethodModule } from './payment-method/payment-method.module';
 import { ConfigService } from '@nestjs/config';
-import { ForbiddenException, ValidationPipe } from '@nestjs/common';
+import {
+  ForbiddenException,
+  type INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ResponseInterceptor, AllExceptionsFilter } from './common';
 import cookieParser from 'cookie-parser';
@@ -81,6 +85,16 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const port: number = configService.get('PORT') || 3000;
+
+  // The API map is for development; production doesn't publish it.
+  if (configService.get<string>('NODE_ENV') !== 'production') {
+    setupSwagger(app);
+  }
+
+  await app.listen(port);
+}
+
+function setupSwagger(app: INestApplication): void {
   const config = new DocumentBuilder()
     .setTitle('Expense Tracker API')
     .setDescription('API documentation for the Expense Tracker backend')
@@ -106,7 +120,6 @@ async function bootstrap() {
     ],
   });
   SwaggerModule.setup('api/docs', app, document);
-  await app.listen(port);
 }
 
 void bootstrap();
