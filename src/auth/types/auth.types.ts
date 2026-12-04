@@ -1,10 +1,5 @@
 import { type User } from '@prisma/client';
 
-export interface UserLoginCredentials {
-  email: string;
-  password: string;
-}
-
 export type UserValidationResult = Omit<User, 'password'>;
 
 export interface JwtPayload {

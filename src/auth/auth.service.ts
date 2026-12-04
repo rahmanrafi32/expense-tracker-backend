@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { StringValue } from 'ms';
 import { PrismaService } from '../database/prisma.service';
@@ -17,6 +17,8 @@ import dayjs from 'dayjs';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -79,12 +81,11 @@ export class AuthService {
         },
       );
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to login';
+      this.logFailure('Login failed', error);
       return new CommonResponse(
         false,
         HttpStatus.INTERNAL_SERVER_ERROR,
-        message,
+        'Failed to login',
       );
     }
   }
@@ -121,14 +122,11 @@ export class AuthService {
         userWithoutPassword,
       );
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to register user';
-      const stack = error instanceof Error ? error.stack : undefined;
+      this.logFailure('Signup failed', error);
       return new CommonResponse(
         false,
         HttpStatus.INTERNAL_SERVER_ERROR,
-        message,
-        stack,
+        'Failed to register user',
       );
     }
   }
@@ -280,16 +278,11 @@ export class AuthService {
         'Refresh token revoked successfully',
       );
     } catch (error: unknown) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to revoke refresh token';
-      const stack = error instanceof Error ? error.stack : undefined;
+      this.logFailure('Revoking a refresh token failed', error);
       return new CommonResponse(
         false,
         HttpStatus.INTERNAL_SERVER_ERROR,
-        message,
-        stack,
+        'Failed to revoke refresh token',
       );
     }
   }
@@ -308,16 +301,11 @@ export class AuthService {
         'All refresh tokens revoked successfully',
       );
     } catch (error: unknown) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to revoke refresh tokens';
-      const stack = error instanceof Error ? error.stack : undefined;
+      this.logFailure('Revoking refresh tokens failed', error);
       return new CommonResponse(
         false,
         HttpStatus.INTERNAL_SERVER_ERROR,
-        message,
-        stack,
+        'Failed to revoke refresh tokens',
       );
     }
   }
@@ -406,12 +394,11 @@ export class AuthService {
         }),
       ]);
     } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to reset password';
+      this.logFailure('Password reset failed', error);
       return new CommonResponse(
         false,
         HttpStatus.INTERNAL_SERVER_ERROR,
-        message,
+        'Failed to reset password',
       );
     }
 
@@ -419,6 +406,14 @@ export class AuthService {
       true,
       HttpStatus.OK,
       'Password reset successfully. Please log in.',
+    );
+  }
+
+  /** Logs the cause on the server; the client only gets a generic message. */
+  private logFailure(context: string, error: unknown): void {
+    this.logger.error(
+      context,
+      error instanceof Error ? error.stack : String(error),
     );
   }
 }

@@ -39,10 +39,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
         }
         details = body;
       }
-    } else if (exception instanceof Error) {
-      message = exception.message;
-      details = exception.stack;
     }
+    // Anything else is unexpected: its message and stack can reveal queries,
+    // paths, and library internals, so they are only logged, never sent.
 
     this.logger.error(
       `Status ${status} Error: ${message}`,
