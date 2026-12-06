@@ -6,15 +6,13 @@ import {
   Delete,
   Body,
   Param,
-  UseGuards,
-  Request,
   HttpCode,
   HttpStatus,
   Query,
 } from '@nestjs/common';
 import {
   ApiTags,
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -22,14 +20,13 @@ import {
 import { CategoryService } from './category.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
-import { AuthGuard } from '@nestjs/passport';
+
 import { type Category } from '@prisma/client';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('categories')
 @ApiTags('Categories')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class CategoryController {
   constructor(private readonly categoryService: CategoryService) {}
 
@@ -40,15 +37,12 @@ export class CategoryController {
     description: 'List of categories',
   })
   async getCategoriesForUser(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query('isIncome') isIncome?: string,
   ): Promise<Category[]> {
     const parsedIsIncome =
       isIncome === 'true' ? true : isIncome === 'false' ? false : undefined;
-    return this.categoryService.getCategoriesForUser(
-      req.user.userId,
-      parsedIsIncome,
-    );
+    return this.categoryService.getCategoriesForUser(userId, parsedIsIncome);
   }
 
   @Get('default')
@@ -82,13 +76,10 @@ export class CategoryController {
     description: 'Category with this name already exists',
   })
   async createUserCategory(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Body() createCategoryDto: CreateCategoryDto,
   ): Promise<Category> {
-    return this.categoryService.createUserCategory(
-      req.user.userId,
-      createCategoryDto,
-    );
+    return this.categoryService.createUserCategory(userId, createCategoryDto);
   }
 
   @Put(':id')
@@ -107,12 +98,12 @@ export class CategoryController {
     description: 'Category with this name already exists',
   })
   async updateUserCategory(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') categoryId: string,
     @Body() updateData: UpdateCategoryDto,
   ): Promise<Category> {
     return this.categoryService.updateUserCategory(
-      req.user.userId,
+      userId,
       categoryId,
       updateData,
     );
@@ -132,10 +123,10 @@ export class CategoryController {
     description: 'Cannot delete category used in transactions',
   })
   async deleteUserCategory(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') categoryId: string,
   ): Promise<void> {
-    await this.categoryService.deleteUserCategory(req.user.userId, categoryId);
+    await this.categoryService.deleteUserCategory(userId, categoryId);
   }
 
   @Get('system-expenses')

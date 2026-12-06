@@ -119,11 +119,12 @@ analytics below.
 
 | Path | Purpose |
 |---|---|
-| `src/main.ts` | Bootstrap, CORS, global validation, response interceptor, exception filter, and Swagger |
-| `src/app.module.ts` | Root module and global configuration/throttler registration |
-| `src/auth/` | Signup, login, JWT strategy, refresh/logout, and password reset |
+| `src/main.ts` | Bootstrap and Swagger |
+| `src/app.setup.ts` | HTTP setup shared with the tests: `trust proxy`, CORS, cookie parser, and CSRF middleware |
+| `src/app.module.ts` | Root module; global configuration and throttler registration, plus the global validation pipe, response interceptor, and exception filter (`APP_PIPE`/`APP_INTERCEPTOR`/`APP_FILTER`) |
+| `src/auth/` | Signup, login, JWT strategy, the global `JwtAuthGuard` (`guards/`), refresh/logout, and password reset |
 | `src/user/` | User accounts |
-| `src/book/` | Books/ledgers that own transactions and planning records |
+| `src/book/` | Books/ledgers that own transactions and planning records; `book-access.ts` (`assertOwnsBook`) checks a user owns a book |
 | `src/transaction/` | Transactions of every type, scoped to a book; list filters by wallet and labels transfer legs |
 | `src/wallet/` | Book wallets, balances, opening balances, and the wallet guard (`wallet-guard.ts`) and row rules (`wallet-rows.ts`) |
 | `src/transfer/` | Transfers between wallets and books, their legs and fee |
@@ -131,7 +132,7 @@ analytics below.
 | `src/category/` | System, default, and user categories |
 | `src/payment-method/` | System, default, and user payment methods; refuses to delete one still in use |
 | `src/recurring-expense/` | Recurring expense scheduling and posting |
-| `src/balance/` | Shared `BalanceService`, used by transaction and recurring-expense flows |
+| `src/balance/` | `BalanceModule`, exporting the one shared `BalanceService`; import the module, never list the service in `providers` |
 | `src/cash-flow/` | Cash-flow reporting and projections; imports spending-trends services |
 | `src/spending-trends/` | Spending trend analytics |
 | `src/insights/` | Monthly and yearly financial insights; registered as its own module/controller |
@@ -143,7 +144,7 @@ analytics below.
 | `src/email-notification/` | Password-reset email delivery through Resend |
 | `src/database/` | Global Prisma service, its adapter (`serial-pg-adapter.ts`), database module, and the integration-test schema helper |
 | `src/prisma/` | Prisma schema fragments, `schema.prisma`, and migrations |
-| `src/common/` | Shared response DTOs, interceptor, exception filter, types, client ids (`client-id.ts`), and `postedAt` (`posted-at.ts`) |
+| `src/common/` | Shared response DTOs, interceptor, exception filter, types, decorators (`@Public()`, `@CurrentUserId()`), CSRF middleware, client ids (`client-id.ts`), and `postedAt` (`posted-at.ts`) |
 | `src/utils/` | Shared utilities, including how each transaction type signs the balance (`transaction-sign.ts`) |
 | `src/cloudinary/` | Profile-image upload integration |
 | `src/notification/` | Recurring-payment reminders and notification logs |
@@ -162,6 +163,17 @@ analytics below.
   `user.module.ts`, `create-user.dto.ts`, and similar names.
 - Keep controllers thin; business logic and Prisma access belong in services.
 - Use dependency injection; do not manually construct Nest services.
+- Provide a service in exactly one module and export it; consumers import
+  that module. Listing another module's service in `providers` creates a second
+  instance. `DatabaseModule` and `ConfigModule` are global: don't import them.
+- Read configuration through the injected `ConfigService`, not `process.env`.
+- Every route requires the `access_token` cookie through the global
+  `JwtAuthGuard`; mark intentionally open routes `@Public()`. Don't add
+  `@UseGuards(AuthGuard('jwt'))`. Read the caller with `@CurrentUserId()`,
+  not `@Req()`. Document routes with `@ApiCookieAuth()`.
+- Check that a user owns a book with `assertOwnsBook`
+  (`src/book/book-access.ts`; `{ lock: true }` inside a transaction takes the
+  book's `FOR NO KEY UPDATE` lock) instead of a hand-written lookup.
 - Validate external request data with `class-validator` DTOs and the global
   `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, and `transform` are
   enabled). Auth login/refresh/logout currently use body interfaces or selected
@@ -196,9 +208,15 @@ analytics below.
   `bcrypt.compare` on read. Never store or log plaintext passwords.
 - Password-reset email delivery uses Resend. Preserve the existing
   configuration-based key and sender settings; do not hardcode credentials.
-- `ThrottlerModule` is globally registered with a 10-request/60-second
-  default. The forgot-password route has an explicit 2-request/60-second
-  limit. Apply appropriate throttling to any new rate-sensitive public route.
+- `ThrottlerModule` sets a 10-request/60-second default, but the
+  `ThrottlerGuard` is applied per route, not globally (a global limit would
+  throttle normal app use). Login, signup, and reset-password use the default;
+  forgot-password allows 2 per 60 seconds. Add `@UseGuards(ThrottlerGuard)`
+  to any new rate-sensitive public route.
+- Production runs behind a reverse proxy on the same Azure VM. Limits key on
+  `req.ip`, which comes from `X-Forwarded-For` because `trust proxy` is
+  `loopback` (`TRUST_PROXY` overrides it; see `src/app.setup.ts`). Without it
+  every user shares the proxy's IP and one limit.
 - Validate and authorize ownership of all user- and book-scoped resources.
 - Keep income allocation and unallocated-cash consumption in the same Prisma
   transaction as the source transaction, so spent cash cannot be reconciled
@@ -245,9 +263,9 @@ analytics below.
   `LENT`, outgoing for `BORROWED`); place overdue/due-today balances on the next
   projection day. Settled loans add no projection. Loan receipts do not replace
   estimated salary or change ordinary-spending averages.
-- Keep the LoansModule registered in both AppModule and Swagger's explicit
-  module list. Preserve cookie authentication and ownership checks on every
-  loan, repayment, and referenced payment method.
+- Keep the LoansModule registered in AppModule (Swagger documents every
+  registered controller). Preserve cookie authentication and ownership checks
+  on every loan, repayment, and referenced payment method.
 - Before deployment, apply the loan migration with `yarn prisma migrate deploy`
   and generate the client. Run `yarn test --runInBand` for unit coverage.
   PostgreSQL tests require an explicit disposable `TEST_DATABASE_URL` (or the

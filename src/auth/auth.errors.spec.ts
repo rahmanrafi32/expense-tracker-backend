@@ -4,6 +4,7 @@ import {
   Logger,
   ValidationPipe,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
 import { PrismaService } from '../database/prisma.service';
@@ -54,6 +55,7 @@ describe('AuthService error responses', () => {
     prisma as unknown as PrismaService,
     { sign: jest.fn(() => 'token') } as unknown as JwtService,
     {} as EmailNotificationService,
+    new ConfigService(),
   );
 
   beforeAll(() => {

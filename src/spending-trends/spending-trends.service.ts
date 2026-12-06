@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import dayjs from 'dayjs';
+import { assertOwnsBook } from '../book/book-access';
 
 type TrendMonth = {
   month: string;
@@ -24,11 +25,7 @@ export class SpendingTrendsService {
   constructor(private prisma: PrismaService) {}
 
   async getSpendingTrend(userId: string, bookId: string, months: number = 3) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-    });
-
-    if (!book) throw new NotFoundException('Book not found');
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     return this.getSpendingTrendForBook(bookId, months);
   }

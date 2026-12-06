@@ -14,6 +14,7 @@ import { UpdateWalletDto } from './dto/update-wallet.dto';
 import { WalletQueryDto } from './dto/wallet-query.dto';
 import { WalletList, WalletView } from './wallet.types';
 import { walletRowsWhere } from './wallet-rows';
+import { assertOwnsBook } from '../book/book-access';
 
 const walletSelect = {
   id: true,
@@ -200,7 +201,7 @@ export class WalletService {
    * the others.
    */
   async findAll(userId: string, query: WalletQueryDto): Promise<WalletList> {
-    await this.ensureBookOwnership(userId, query.bookId);
+    await assertOwnsBook(this.prisma, userId, query.bookId);
 
     const wallets = await this.prisma.bookWallet.findMany({
       where: { bookId: query.bookId },
@@ -517,14 +518,6 @@ export class WalletService {
       _sum: { amount: true },
       _count: { _all: true },
     });
-  }
-
-  private async ensureBookOwnership(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { id: true },
-    });
-    if (!book) throw new NotFoundException(`Book ${bookId} not found`);
   }
 }
 

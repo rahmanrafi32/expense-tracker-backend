@@ -7,6 +7,5 @@ import { SpendingTrendsModule } from '../spending-trends/spending-trends.module'
   imports: [SpendingTrendsModule],
   providers: [CashFlowService],
   controllers: [CashFlowController],
-  exports: [CashFlowService],
 })
 export class CashFlowModule {}

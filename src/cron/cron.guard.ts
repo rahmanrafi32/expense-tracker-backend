@@ -4,6 +4,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
 
@@ -13,11 +14,13 @@ const digest = (value: string): Buffer =>
 
 @Injectable()
 export class CronGuard implements CanActivate {
+  constructor(private readonly config: ConfigService) {}
+
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
 
     const authorization = request.get('authorization') ?? '';
-    const expectedToken = process.env.CRON_SECRET;
+    const expectedToken = this.config.get<string>('CRON_SECRET');
 
     if (!expectedToken) {
       throw new Error('CRON_SECRET is not configured');

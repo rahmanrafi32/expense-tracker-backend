@@ -90,7 +90,7 @@ describeWithDatabase('Recurring transfers (database)', () => {
       'recurring_transfers_test',
     );
     prisma = database.prisma;
-    const balance = new BalanceService(prisma);
+    const balance = new BalanceService();
     const allocation = new AllocationService(prisma);
     books = new BookService(prisma, balance);
     wallets = new WalletService(prisma, balance);

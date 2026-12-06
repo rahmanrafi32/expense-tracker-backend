@@ -2,21 +2,18 @@ import {
   Controller,
   Get,
   Query,
-  Req,
-  UseGuards,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InsightsService } from './insights.service';
 import { MonthlyInsightDto, YearlyInsightDto } from './dto/insights.dto';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('insights')
 @ApiTags('Insights')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class InsightsController {
   constructor(private readonly insightsService: InsightsService) {}
 
@@ -27,7 +24,7 @@ export class InsightsController {
       'Get monthly financial dashboard insights with carryover-aware cash availability',
   })
   async getMonthlyDashboard(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query() dto: MonthlyInsightDto,
   ) {
     const [
@@ -37,11 +34,11 @@ export class InsightsController {
       paymentMethods,
       topTransactions,
     ] = await Promise.all([
-      this.insightsService.getMonthlyOverview(req.user.userId, dto),
-      this.insightsService.getCategoryBreakdown(req.user.userId, dto),
-      this.insightsService.getFixedVsVariable(req.user.userId, dto),
-      this.insightsService.getPaymentMethodBreakdown(req.user.userId, dto),
-      this.insightsService.getTopTransactions(req.user.userId, dto),
+      this.insightsService.getMonthlyOverview(userId, dto),
+      this.insightsService.getCategoryBreakdown(userId, dto),
+      this.insightsService.getFixedVsVariable(userId, dto),
+      this.insightsService.getPaymentMethodBreakdown(userId, dto),
+      this.insightsService.getTopTransactions(userId, dto),
     ]);
 
     return {
@@ -56,9 +53,9 @@ export class InsightsController {
   @Get('yearly-trend')
   @UsePipes(new ValidationPipe({ transform: true }))
   async getYearlyTrend(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query() dto: YearlyInsightDto,
   ) {
-    return this.insightsService.getYearlyTrend(req.user.userId, dto);
+    return this.insightsService.getYearlyTrend(userId, dto);
   }
 }

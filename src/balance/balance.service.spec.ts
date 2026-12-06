@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client';
-import { PrismaService } from '../database/prisma.service';
 import { BalanceService } from './balance.service';
 
 describe('Book cash balance', () => {
@@ -14,7 +13,7 @@ describe('Book cash balance', () => {
       },
       book: { update: jest.fn().mockResolvedValue({}) },
     };
-    const service = new BalanceService({} as PrismaService);
+    const service = new BalanceService();
     const result = await service.getBookBalanceWithTx(
       tx as unknown as Prisma.TransactionClient,
       'book',
@@ -36,7 +35,7 @@ describe('Book cash balance', () => {
         ]),
       },
     };
-    const service = new BalanceService({} as PrismaService);
+    const service = new BalanceService();
     const result = await service.getBookBalanceWithTx(
       tx as unknown as Prisma.TransactionClient,
       'book',
@@ -71,7 +70,7 @@ describe('Book cash balance', () => {
         }),
       },
     };
-    const service = new BalanceService({} as PrismaService);
+    const service = new BalanceService();
     await service.updateBookBalance(
       tx as unknown as Prisma.TransactionClient,
       'book',

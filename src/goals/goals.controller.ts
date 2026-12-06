@@ -8,28 +8,24 @@ import {
   Patch,
   Post,
   Query,
-  Req,
-  UseGuards,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { AuthGuard } from '@nestjs/passport';
 
 import { GoalsService } from './goals.service';
 import { CreateGoalDto } from './dto/create-goal';
 import { UpdateGoalDto } from './dto/update-goal';
 import { CreateGoalDepositDto } from './dto/create-goal-deposit';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('goals')
 @ApiTags('Goals')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class GoalsController {
   constructor(private readonly goalsService: GoalsService) {}
 
@@ -45,8 +41,8 @@ export class GoalsController {
     status: 404,
     description: 'Book not found',
   })
-  create(@Req() req: AuthenticatedRequest, @Body() dto: CreateGoalDto) {
-    return this.goalsService.create(req.user.userId, dto);
+  create(@CurrentUserId() userId: string, @Body() dto: CreateGoalDto) {
+    return this.goalsService.create(userId, dto);
   }
 
   @Get()
@@ -65,10 +61,10 @@ export class GoalsController {
       'Goals with progress, remaining amount, monthly requirement, and deposits',
   })
   findAll(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query('bookId', new ParseUUIDPipe()) bookId: string,
   ) {
-    return this.goalsService.findAllByBook(req.user.userId, bookId);
+    return this.goalsService.findAllByBook(userId, bookId);
   }
 
   @Get(':id')
@@ -84,10 +80,10 @@ export class GoalsController {
     description: 'Goal not found',
   })
   findOne(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
-    return this.goalsService.findOne(req.user.userId, id);
+    return this.goalsService.findOne(userId, id);
   }
 
   @Patch(':id')
@@ -107,11 +103,11 @@ export class GoalsController {
     description: 'Goal not found',
   })
   update(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateGoalDto,
   ) {
-    return this.goalsService.update(req.user.userId, id, dto);
+    return this.goalsService.update(userId, id, dto);
   }
 
   @Post(':id/deposits')
@@ -131,11 +127,11 @@ export class GoalsController {
     description: 'Goal not found',
   })
   addDeposit(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: CreateGoalDepositDto,
   ) {
-    return this.goalsService.addDeposit(req.user.userId, id, dto);
+    return this.goalsService.addDeposit(userId, id, dto);
   }
 
   @Delete('deposits/:depositId')
@@ -151,11 +147,11 @@ export class GoalsController {
     description: 'Deposit not found',
   })
   removeDeposit(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('depositId', new ParseUUIDPipe())
     depositId: string,
   ) {
-    return this.goalsService.removeDeposit(req.user.userId, depositId);
+    return this.goalsService.removeDeposit(userId, depositId);
   }
 
   @Delete(':id')
@@ -171,9 +167,9 @@ export class GoalsController {
     description: 'Goal not found',
   })
   remove(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
-    return this.goalsService.remove(req.user.userId, id);
+    return this.goalsService.remove(userId, id);
   }
 }

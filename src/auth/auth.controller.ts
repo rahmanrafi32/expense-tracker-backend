@@ -12,22 +12,20 @@ import {
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { CreateUserDto } from '../user/dto/create-user.dto';
-import { CommonResponse } from '../common';
+import { CommonResponse, CurrentUserId, Public } from '../common';
 import { type UserValidationResult } from './types/auth.types';
 import { LoginDto } from './dto/login.dto';
 import {
   RequestPasswordResetDto,
   ResetPasswordDto,
 } from './dto/password-reset.dto';
-import { Throttle } from '@nestjs/throttler';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import {
   getAccessTokenCookieOptions,
   getRefreshTokenCookieOptions,
 } from './utils/cookies.utils';
 
 import type { Response, Request } from 'express';
-import { AuthGuard } from '@nestjs/passport';
-import type { AuthenticatedRequest } from '../common';
 
 @Controller('auth')
 @ApiTags('Auth')
@@ -35,11 +33,12 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Get('me')
-  @UseGuards(AuthGuard('jwt'))
-  async me(@Req() request: AuthenticatedRequest): Promise<CommonResponse> {
-    return this.authService.getUserById(request.user.userId);
+  async me(@CurrentUserId() userId: string): Promise<CommonResponse> {
+    return this.authService.getUserById(userId);
   }
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
   @Post('login')
   @ApiOperation({ summary: 'Log in and set auth cookies' })
   @ApiResponse({ status: 200, description: 'Login successful' })
@@ -76,6 +75,8 @@ export class AuthController {
     return new CommonResponse(true, 200, 'Login successful');
   }
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
   @Post('signup')
   @ApiOperation({ summary: 'Create a new user (signup)' })
   @ApiResponse({ status: 201, description: 'User created successfully' })
@@ -83,6 +84,7 @@ export class AuthController {
     return this.authService.signup(createUserDto);
   }
 
+  @Public()
   @Post('refresh')
   @ApiOperation({ summary: 'Refresh access token using refresh token' })
   @ApiResponse({
@@ -127,6 +129,7 @@ export class AuthController {
     );
   }
 
+  @Public()
   @Post('logout')
   @ApiOperation({ summary: 'Logout and revoke refresh token' })
   @ApiResponse({ status: 200, description: 'Refresh token revoked' })
@@ -145,12 +148,16 @@ export class AuthController {
     return new CommonResponse(true, 200, 'Logged out successfully');
   }
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 2, ttl: 60000 } })
   @Post('forgot-password')
   async forgotPassword(@Body() dto: RequestPasswordResetDto) {
     return this.authService.requestPasswordReset(dto);
   }
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
   @Post('reset-password')
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);

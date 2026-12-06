@@ -1,24 +1,23 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { AuthGuard } from '@nestjs/passport';
+import { Controller, Get, Query } from '@nestjs/common';
+import { ApiTags, ApiCookieAuth, ApiOperation } from '@nestjs/swagger';
+
 import { CashFlowService } from './cash-flow.service';
 import {
   GetCashFlowDto,
   GetCashFlowMonthsDto,
 } from './dto/cash-flow-query.dto';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('cash-flow')
 @ApiTags('Cash Flow')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class CashFlowController {
   constructor(private readonly cashFlowService: CashFlowService) {}
 
   @Get()
   @ApiOperation({ summary: 'Get projected cash flow timeline for a book' })
-  getTimeline(@Req() req: AuthenticatedRequest, @Query() dto: GetCashFlowDto) {
-    return this.cashFlowService.getTimeline(req.user.userId, dto);
+  getTimeline(@CurrentUserId() userId: string, @Query() dto: GetCashFlowDto) {
+    return this.cashFlowService.getTimeline(userId, dto);
   }
 
   @Get('monthly')
@@ -27,9 +26,9 @@ export class CashFlowController {
       'Projected income, spending, bills, savings and end balance for the rest of this month and each of the next months of a book',
   })
   getMonths(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query() dto: GetCashFlowMonthsDto,
   ) {
-    return this.cashFlowService.getMonths(req.user.userId, dto);
+    return this.cashFlowService.getMonths(userId, dto);
   }
 }

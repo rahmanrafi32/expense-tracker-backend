@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 
@@ -28,6 +29,7 @@ const makeService = (user: Record<string, jest.Mock>) =>
     { user } as unknown as PrismaService,
     {} as JwtService,
     {} as EmailNotificationService,
+    new ConfigService(),
   );
 
 describe('AuthService does not reveal which emails have accounts', () => {

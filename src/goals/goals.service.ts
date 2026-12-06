@@ -12,6 +12,7 @@ import { CreateGoalDto } from './dto/create-goal';
 import { UpdateGoalDto } from './dto/update-goal';
 import { CreateGoalDepositDto } from './dto/create-goal-deposit';
 import { getRemainingDuration } from '../utils/date-duration';
+import { assertOwnsBook } from '../book/book-access';
 
 @Injectable()
 export class GoalsService {
@@ -37,19 +38,7 @@ export class GoalsService {
   }
 
   private async insert(userId: string, dto: CreateGoalDto) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: dto.bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${dto.bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
 
     const goal = await this.prisma.goal.create({
       data: {
@@ -70,19 +59,7 @@ export class GoalsService {
   }
 
   async findAllByBook(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const goals = await this.prisma.goal.findMany({
       where: {

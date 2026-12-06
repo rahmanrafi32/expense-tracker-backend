@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { SerialPrismaPg } from './serial-pg-adapter';
 
@@ -7,16 +8,10 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
-  constructor() {
-    const connectionString = process.env.DATABASE_URL;
-
-    if (!connectionString) {
-      throw new Error('DATABASE_URL environment variable is not set');
-    }
-
+  constructor(config: ConfigService) {
     super({
       adapter: new SerialPrismaPg({
-        connectionString,
+        connectionString: config.getOrThrow<string>('DATABASE_URL'),
       }),
     });
   }

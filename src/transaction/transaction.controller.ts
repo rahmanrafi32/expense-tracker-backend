@@ -8,12 +8,10 @@ import {
   Patch,
   Delete,
   Query,
-  UseGuards,
-  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiResponse,
 } from '@nestjs/swagger';
@@ -21,13 +19,11 @@ import { TransactionService } from './transaction.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
-import { AuthGuard } from '@nestjs/passport';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('transactions')
 @ApiTags('Transactions')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class TransactionController {
   constructor(private readonly transactionService: TransactionService) {}
 
@@ -35,20 +31,17 @@ export class TransactionController {
   @ApiOperation({ summary: 'Add a transaction' })
   @ApiResponse({ status: 201, description: 'Transaction created' })
   create(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Body() createTransactionDto: CreateTransactionDto,
   ) {
-    return this.transactionService.create(
-      req.user.userId,
-      createTransactionDto,
-    );
+    return this.transactionService.create(userId, createTransactionDto);
   }
 
   @Get()
   @ApiOperation({ summary: 'Get transactions by book with filters' })
   @ApiResponse({ status: 200, description: 'Paginated list of transactions' })
   findAll(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query('bookId') bookId: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
@@ -63,7 +56,7 @@ export class TransactionController {
     walletId?: string,
   ) {
     return this.transactionService.findAllByBook(
-      req.user.userId,
+      userId,
       bookId,
       cursor,
       limit ? parseInt(limit, 10) : 20,
@@ -89,38 +82,34 @@ export class TransactionController {
     description: 'All matching transactions, newest first',
   })
   findAllForExport(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Query() query: ExportTransactionsQueryDto,
   ) {
-    return this.transactionService.findAllForExport(req.user.userId, query);
+    return this.transactionService.findAllForExport(userId, query);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get transaction by id' })
   @ApiResponse({ status: 200, description: 'Transaction details' })
-  findOne(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.transactionService.findOne(req.user.userId, id);
+  findOne(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.transactionService.findOne(userId, id);
   }
 
   @Patch(':id')
   @ApiOperation({ summary: 'Update a transaction' })
   @ApiResponse({ status: 200, description: 'Updated transaction' })
   update(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') id: string,
     @Body() updateTransactionDto: UpdateTransactionDto,
   ) {
-    return this.transactionService.update(
-      req.user.userId,
-      id,
-      updateTransactionDto,
-    );
+    return this.transactionService.update(userId, id, updateTransactionDto);
   }
 
   @Delete(':id')
   @ApiOperation({ summary: 'Delete a transaction' })
   @ApiResponse({ status: 200, description: 'Deleted transaction' })
-  remove(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.transactionService.remove(req.user.userId, id);
+  remove(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.transactionService.remove(userId, id);
   }
 }

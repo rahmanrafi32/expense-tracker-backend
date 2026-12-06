@@ -6,28 +6,25 @@ import {
   Delete,
   Body,
   Param,
-  UseGuards,
-  Request,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
 import {
   ApiTags,
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiResponse,
 } from '@nestjs/swagger';
 import { PaymentMethodService } from './payment-method.service';
 import { CreatePaymentMethodDto } from './dto/create-payment-method.dto';
 import { UpdatePaymentMethodDto } from './dto/update-payment-method.dto';
-import { AuthGuard } from '@nestjs/passport';
+
 import { type PaymentMethod } from '@prisma/client';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('payment-methods')
 @ApiTags('Payment Methods')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class PaymentMethodController {
   constructor(private readonly paymentMethodService: PaymentMethodService) {}
 
@@ -35,9 +32,9 @@ export class PaymentMethodController {
   @ApiOperation({ summary: 'Get payment methods (system + default + user)' })
   @ApiResponse({ status: 200, description: 'List of payment methods' })
   async getPaymentMethodsForUser(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
   ): Promise<PaymentMethod[]> {
-    return this.paymentMethodService.getPaymentMethodsForUser(req.user.userId);
+    return this.paymentMethodService.getPaymentMethodsForUser(userId);
   }
 
   @Post()
@@ -48,11 +45,11 @@ export class PaymentMethodController {
     description: 'Payment method with this name already exists',
   })
   async createUserPaymentMethod(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Body() createPaymentMethodDto: CreatePaymentMethodDto,
   ): Promise<PaymentMethod> {
     return this.paymentMethodService.createUserPaymentMethod(
-      req.user.userId,
+      userId,
       createPaymentMethodDto,
     );
   }
@@ -69,12 +66,12 @@ export class PaymentMethodController {
     description: 'Payment method with this name already exists',
   })
   async updateUserPaymentMethod(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') paymentMethodId: string,
     @Body() updateData: UpdatePaymentMethodDto,
   ): Promise<PaymentMethod> {
     return this.paymentMethodService.updateUserPaymentMethod(
-      req.user.userId,
+      userId,
       paymentMethodId,
       updateData,
     );
@@ -93,11 +90,11 @@ export class PaymentMethodController {
     description: 'Cannot delete payment method used in transactions',
   })
   async deleteUserPaymentMethod(
-    @Request() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') paymentMethodId: string,
   ): Promise<void> {
     await this.paymentMethodService.deleteUserPaymentMethod(
-      req.user.userId,
+      userId,
       paymentMethodId,
     );
   }
