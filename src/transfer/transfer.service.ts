@@ -129,150 +129,152 @@ export class TransferService {
     userId: string,
     dto: CreateTransferDto,
   ): Promise<TransferDetail> {
-    const amount = new Prisma.Decimal(dto.amount);
-    if (amount.lte(0))
-      throw new BadRequestException('Amount must be greater than zero');
-    const fee = new Prisma.Decimal(dto.fee ?? 0);
-    const sameBook = dto.fromBookId === dto.toBookId;
-    const fromSide = {
-      walletId: dto.fromWalletId,
-      paymentMethodId: dto.fromPaymentMethodId,
-    };
-    const toSide = {
-      walletId: dto.toWalletId,
-      paymentMethodId: dto.toPaymentMethodId,
-    };
-    if (!fromSide.walletId && !fromSide.paymentMethodId)
-      throw new BadRequestException('Pick the wallet the money leaves');
-    if (!toSide.walletId && !toSide.paymentMethodId)
-      throw new BadRequestException('Pick the wallet the money goes to');
-    const requestedDate = new Date(dto.date);
-    const remark = dto.remark?.trim() || null;
+    // Checked before a database transaction is opened.
+    parseRequest(dto);
+    const id = await this.prisma.$transaction((tx) =>
+      this.createInTx(tx, userId, dto),
+    );
+    return this.findOne(userId, id);
+  }
 
-    const id = await this.prisma.$transaction(async (tx) => {
-      const { from, to } = await this.lockBooks(tx, userId, dto);
-      if (from.currency !== to.currency)
-        throw new BadRequestException(
-          'Both books must use the same currency to transfer between them',
-        );
+  /**
+   * Records a transfer inside the caller's database transaction and returns its id: both legs,
+   * the fee, the allocation of money arriving in an ESCROW book, and both books' balances. Used
+   * by `create` and by marking a recurring transfer paid, so both follow the same rules.
+   * `recurringExpenseId` links the outgoing leg to the recurring payment it pays.
+   */
+  async createInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    dto: CreateTransferDto,
+    links: { recurringExpenseId?: string } = {},
+  ): Promise<string> {
+    const { amount, fee, sameBook, fromSide, toSide, requestedDate, remark } =
+      parseRequest(dto);
 
-      const source = await this.activeWallet(
-        tx,
+    const { from, to } = await this.lockBooks(tx, userId, dto);
+    if (from.currency !== to.currency)
+      throw new BadRequestException(
+        'Both books must use the same currency to transfer between them',
+      );
+
+    const source = await this.activeWallet(
+      tx,
+      userId,
+      from,
+      fromSide,
+      requestedDate,
+    );
+    const target = await this.activeWallet(
+      tx,
+      userId,
+      to,
+      toSide,
+      requestedDate,
+    );
+    if (source.id === target.id)
+      throw new BadRequestException(
+        'Pick two different wallets to transfer between',
+      );
+    // Either side may move the date to its wallet's start; the later one suits both.
+    const date = source.date > target.date ? source.date : target.date;
+    const fromWallet = source.name;
+    const toWallet = target.name;
+
+    const transfer = await tx.transfer.create({
+      data: {
+        id: dto.id,
         userId,
-        from,
-        fromSide,
-        requestedDate,
-      );
-      const target = await this.activeWallet(
-        tx,
-        userId,
-        to,
-        toSide,
-        requestedDate,
-      );
-      if (source.id === target.id)
-        throw new BadRequestException(
-          'Pick two different wallets to transfer between',
-        );
-      // Either side may move the date to its wallet's start; the later one suits both.
-      const date = source.date > target.date ? source.date : target.date;
-      const fromWallet = source.name;
-      const toWallet = target.name;
-
-      const transfer = await tx.transfer.create({
-        data: {
-          id: dto.id,
-          userId,
-          fromBookId: from.id,
-          fromPaymentMethodId: source.paymentMethodId,
-          fromWalletId: source.id,
-          toBookId: to.id,
-          toPaymentMethodId: target.paymentMethodId,
-          toWalletId: target.id,
-          amount,
-          fee,
-          date,
-          remark,
-        },
-      });
-
-      const leg = (
-        type: TransactionType,
-        bookId: string,
-        paymentMethodId: string | null,
-        walletId: string | null,
-      ) =>
-        tx.transaction.create({
-          data: {
-            bookId,
-            type,
-            amount,
-            date,
-            remark,
-            paymentMethodId,
-            walletId,
-            transferId: transfer.id,
-          },
-        });
-      const out = await leg(
-        TransactionType.TRANSFER_OUT,
-        from.id,
-        source.paymentMethodId,
-        source.rowWalletId,
-      );
-      const incoming = await leg(
-        TransactionType.TRANSFER_IN,
-        to.id,
-        target.paymentMethodId,
-        target.rowWalletId,
-      );
-
-      if (fee.gt(0)) {
-        // An ordinary expense from the source wallet, so it counts as spending and uses the
-        // source book's unallocated money like any other expense.
-        const feeRow = await tx.transaction.create({
-          data: {
-            bookId: from.id,
-            type: TransactionType.EXPENSE,
-            amount: fee,
-            date,
-            remark: `Transfer fee · ${fromWallet} → ${toWallet}`,
-            categoryId: await feesCategoryId(tx),
-            paymentMethodId: source.paymentMethodId,
-            walletId: source.rowWalletId,
-          },
-        });
-        await tx.transfer.update({
-          where: { id: transfer.id },
-          data: { feeTransactionId: feeRow.id },
-        });
-        await this.allocation.consumeUnallocated(tx, from.id, fee, feeRow.id);
-      }
-
-      // Money moving inside one book is neither new money to allocate nor spending.
-      if (!sameBook) {
-        if (from.type === BookType.ESCROW)
-          await this.allocation.consumeUnallocated(tx, from.id, amount, out.id);
-        await this.balance.updateBookBalance(tx, to.id);
-        if (dto.autoAllocate ?? to.type === BookType.ESCROW)
-          await this.allocation.allocate(
-            tx,
-            to.id,
-            amount,
-            date,
-            `Automatic allocation for transfer from ${from.name}`,
-            incoming.id,
-            {
-              walletId: target.rowWalletId,
-              paymentMethodId: target.paymentMethodId,
-            },
-          );
-      }
-      await this.balance.updateBookBalance(tx, from.id);
-      return transfer.id;
+        fromBookId: from.id,
+        fromPaymentMethodId: source.paymentMethodId,
+        fromWalletId: source.id,
+        toBookId: to.id,
+        toPaymentMethodId: target.paymentMethodId,
+        toWalletId: target.id,
+        amount,
+        fee,
+        date,
+        remark,
+      },
     });
 
-    return this.findOne(userId, id);
+    const leg = (
+      type: TransactionType,
+      bookId: string,
+      paymentMethodId: string | null,
+      walletId: string | null,
+      recurringExpenseId?: string,
+    ) =>
+      tx.transaction.create({
+        data: {
+          bookId,
+          type,
+          amount,
+          date,
+          remark,
+          paymentMethodId,
+          walletId,
+          transferId: transfer.id,
+          recurringExpenseId,
+        },
+      });
+    const out = await leg(
+      TransactionType.TRANSFER_OUT,
+      from.id,
+      source.paymentMethodId,
+      source.rowWalletId,
+      links.recurringExpenseId,
+    );
+    const incoming = await leg(
+      TransactionType.TRANSFER_IN,
+      to.id,
+      target.paymentMethodId,
+      target.rowWalletId,
+    );
+
+    if (fee.gt(0)) {
+      // An ordinary expense from the source wallet, so it counts as spending and uses the
+      // source book's unallocated money like any other expense.
+      const feeRow = await tx.transaction.create({
+        data: {
+          bookId: from.id,
+          type: TransactionType.EXPENSE,
+          amount: fee,
+          date,
+          remark: `Transfer fee · ${fromWallet} → ${toWallet}`,
+          categoryId: await feesCategoryId(tx),
+          paymentMethodId: source.paymentMethodId,
+          walletId: source.rowWalletId,
+        },
+      });
+      await tx.transfer.update({
+        where: { id: transfer.id },
+        data: { feeTransactionId: feeRow.id },
+      });
+      await this.allocation.consumeUnallocated(tx, from.id, fee, feeRow.id);
+    }
+
+    // Money moving inside one book is neither new money to allocate nor spending.
+    if (!sameBook) {
+      if (from.type === BookType.ESCROW)
+        await this.allocation.consumeUnallocated(tx, from.id, amount, out.id);
+      await this.balance.updateBookBalance(tx, to.id);
+      if (dto.autoAllocate ?? to.type === BookType.ESCROW)
+        await this.allocation.allocate(
+          tx,
+          to.id,
+          amount,
+          date,
+          `Automatic allocation for transfer from ${from.name}`,
+          incoming.id,
+          {
+            walletId: target.rowWalletId,
+            paymentMethodId: target.paymentMethodId,
+          },
+        );
+    }
+    await this.balance.updateBookBalance(tx, from.id);
+    return transfer.id;
   }
 
   /**
@@ -354,6 +356,34 @@ export class TransferService {
       rowWalletId: placed.walletId,
     };
   }
+}
+
+/** The request's amounts and sides, refusing a request that can't be a transfer. */
+function parseRequest(dto: CreateTransferDto) {
+  const amount = new Prisma.Decimal(dto.amount);
+  if (amount.lte(0))
+    throw new BadRequestException('Amount must be greater than zero');
+  const fromSide = {
+    walletId: dto.fromWalletId,
+    paymentMethodId: dto.fromPaymentMethodId,
+  };
+  const toSide = {
+    walletId: dto.toWalletId,
+    paymentMethodId: dto.toPaymentMethodId,
+  };
+  if (!fromSide.walletId && !fromSide.paymentMethodId)
+    throw new BadRequestException('Pick the wallet the money leaves');
+  if (!toSide.walletId && !toSide.paymentMethodId)
+    throw new BadRequestException('Pick the wallet the money goes to');
+  return {
+    amount,
+    fee: new Prisma.Decimal(dto.fee ?? 0),
+    sameBook: dto.fromBookId === dto.toBookId,
+    fromSide,
+    toSide,
+    requestedDate: new Date(dto.date),
+    remark: dto.remark?.trim() || null,
+  };
 }
 
 function toDetail(transfer: TransferWithNames): TransferDetail {

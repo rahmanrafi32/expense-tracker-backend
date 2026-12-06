@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AllocationService } from '../allocation/allocation.service';
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
+import { TransferService } from '../transfer/transfer.service';
 import { RecurringExpenseService } from './recurring-expense.service';
 
 describe('Marking a bill paid with wallets', () => {
@@ -35,6 +36,7 @@ describe('Marking a bill paid with wallets', () => {
       prisma as unknown as PrismaService,
       {} as BalanceService,
       {} as AllocationService,
+      {} as TransferService,
     );
     return { tx, service };
   }

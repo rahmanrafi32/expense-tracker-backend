@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDate,
   IsDecimal,
@@ -8,7 +8,7 @@ import {
   IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ExpenseFrequency, ExpenseStatus } from '@prisma/client';
+import { ExpenseFrequency, ExpenseStatus, RecurringKind } from '@prisma/client';
 
 export class UpdateRecurringExpenseDto {
   @ApiPropertyOptional({ example: 'Moon MetLife' })
@@ -27,9 +27,27 @@ export class UpdateRecurringExpenseDto {
   )
   amount?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
+    enum: RecurringKind,
+    description:
+      'Switch between a bill (EXPENSE) and a transfer to another of your wallets (TRANSFER). Switching to TRANSFER needs transferToWalletId; switching to EXPENSE needs categoryId.',
+  })
+  @IsOptional()
+  @IsEnum(RecurringKind)
+  kind?: RecurringKind;
+
+  @ApiPropertyOptional({
+    example: '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a',
+    description:
+      'TRANSFER only: the wallet the money goes to, in this book or another of your books with the same currency.',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'Target wallet ID must be a valid UUID' })
+  transferToWalletId?: string;
+
+  @ApiPropertyOptional({
     example: '99348009-2d8d-4617-b56a-2871ec12b13d',
-    description: 'Category UUID',
+    description: 'Category UUID (EXPENSE only)',
   })
   @IsOptional()
   @IsUUID('all', {
