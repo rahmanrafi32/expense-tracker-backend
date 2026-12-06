@@ -79,7 +79,7 @@ describeWithDatabase('Money recorded by wallet id (B26–B28)', () => {
     transfers = new TransferService(prisma, balance, allocation);
     emergency = new EmergencyService(prisma, balance);
     loans = new LoansService(prisma, balance, allocation);
-    bills = new RecurringExpenseService(prisma, balance, allocation);
+    bills = new RecurringExpenseService(prisma, balance, allocation, transfers);
     await seedSystemRows(prisma);
     userId = (
       await prisma.user.create({

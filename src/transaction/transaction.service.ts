@@ -258,6 +258,20 @@ export class TransactionService {
       throw new NotFoundException(`Book ${bookId} not found`);
     }
 
+    // Each row names its wallet; a row without a wallet id is in the main wallet.
+    const wallets = await this.prisma.bookWallet.findMany({
+      where: { bookId },
+      select: { id: true, isMain: true, name: true },
+    });
+    const withWallet = <T extends { walletId: string | null }>(rows: T[]) =>
+      rows.map((row) => {
+        const wallet = walletOfRow(wallets, row);
+        return {
+          ...row,
+          wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
+        };
+      });
+
     const list = this.prisma.transaction.findMany({
       where: {
         bookId,
@@ -273,6 +287,7 @@ export class TransactionService {
         loanId: true,
         dpsId: true,
         createdAt: true,
+        walletId: true,
         category: { select: { id: true, name: true } },
         paymentMethod: { select: { id: true, name: true } },
       },
@@ -280,7 +295,10 @@ export class TransactionService {
 
     if (!from) {
       // The whole history starts from zero.
-      return { transactions: await list, openingBalance: '0.00' };
+      return {
+        transactions: withWallet(await list),
+        openingBalance: '0.00',
+      };
     }
 
     // Balance just before the period: every earlier transaction, loans included, because the
@@ -302,7 +320,7 @@ export class TransactionService {
     // Transfers and wallet opening balances moved the book's cash too.
     const openingBalance = netOfTypeTotals(earlierTotals).toFixed(2);
 
-    return { transactions, openingBalance };
+    return { transactions: withWallet(transactions), openingBalance };
   }
 
   async findAllByBook(

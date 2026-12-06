@@ -1,22 +1,29 @@
 model ReccuringExpenses {
-  id              String           @id @default(uuid())
-  bookId          String
-  book            Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
-  name            String
-  amount          Decimal          @db.Decimal(14, 2)
+  id                 String           @id @default(uuid())
+  bookId             String
+  book               Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  name               String
+  amount             Decimal          @db.Decimal(14, 2)
   /// Old bills only: new bills record a wallet instead.
-  paymentMethodId String?
-  paymentMethod   PaymentMethod?   @relation("RecurringExpensePaymentMethod", fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  paymentMethodId    String?
+  paymentMethod      PaymentMethod?   @relation("RecurringExpensePaymentMethod", fields: [paymentMethodId], references: [id], onDelete: SetNull)
   /// The wallet a payment is taken from. Null means the book's main wallet.
-  walletId        String?
-  wallet          BookWallet?      @relation("RecurringExpenseWallet", fields: [walletId], references: [id], onDelete: SetNull)
-  categoryId      String?
-  category        Category?        @relation("RecurringExpenseCategory", fields: [categoryId], references: [id], onDelete: SetNull)
-  frequency       ExpenseFrequency
-  nextDueDate     DateTime
-  status          ExpenseStatus    @default(UNPAID)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  walletId           String?
+  wallet             BookWallet?      @relation("RecurringExpenseWallet", fields: [walletId], references: [id], onDelete: SetNull)
+  /// What marking it paid records: an expense, or a transfer to another of the user's wallets.
+  kind               RecurringKind    @default(EXPENSE)
+  /// TRANSFER only: the wallet the money goes to, in this book or another one with the same
+  /// currency. Null on a transfer when that wallet was deleted; it has to be picked again.
+  transferToWalletId String?
+  transferToWallet   BookWallet?      @relation("RecurringExpenseTransferTarget", fields: [transferToWalletId], references: [id], onDelete: SetNull)
+  /// EXPENSE only; a transfer is neither income nor spending, so it has no category.
+  categoryId         String?
+  category           Category?        @relation("RecurringExpenseCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  frequency          ExpenseFrequency
+  nextDueDate        DateTime
+  status             ExpenseStatus    @default(UNPAID)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   transactions Transaction[] @relation("RecurringExpenseTransaction")
 
@@ -24,6 +31,16 @@ model ReccuringExpenses {
 
   @@index([bookId])
   @@index([nextDueDate])
+  @@index([transferToWalletId])
+}
+
+/// What a recurring payment is.
+enum RecurringKind {
+  /// Money paid to someone else (a bill, a subscription): marking it paid records an EXPENSE.
+  EXPENSE
+  /// The user's own money set aside in another of their wallets (savings, insurance money):
+  /// marking it paid records a transfer, which is neither income nor spending.
+  TRANSFER
 }
 
 enum ExpenseFrequency {

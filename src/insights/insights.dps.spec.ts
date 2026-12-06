@@ -17,7 +17,7 @@ describe('DPS reporting', () => {
       .mockResolvedValueOnce(sums('80', '40'));
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
-      transaction: { groupBy },
+      transaction: { groupBy, findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new InsightsService(prisma as unknown as PrismaService);
     const result = await service.getMonthlyOverview('user', {

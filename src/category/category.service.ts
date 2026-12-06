@@ -74,17 +74,6 @@ export class CategoryService {
     });
   }
 
-  async getUserSpecificCategories(userId: string) {
-    return this.prisma.category.findMany({
-      where: {
-        userId: userId,
-        isDefault: false,
-        isSystem: false,
-      },
-      orderBy: { name: 'asc' },
-    });
-  }
-
   async getDefaultCategories() {
     return this.prisma.category.findMany({
       where: {

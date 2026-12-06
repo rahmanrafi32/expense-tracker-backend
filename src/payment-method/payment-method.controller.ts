@@ -40,20 +40,6 @@ export class PaymentMethodController {
     return this.paymentMethodService.getPaymentMethodsForUser(req.user.userId);
   }
 
-  @Get('user-specific')
-  @ApiOperation({ summary: 'Get user-specific payment methods' })
-  @ApiResponse({
-    status: 200,
-    description: 'List of user-specific payment methods',
-  })
-  async getUserSpecificPaymentMethods(
-    @Request() req: AuthenticatedRequest,
-  ): Promise<PaymentMethod[]> {
-    return this.paymentMethodService.getUserSpecificPaymentMethods(
-      req.user.userId,
-    );
-  }
-
   @Post()
   @ApiOperation({ summary: 'Create a payment method for user' })
   @ApiResponse({ status: 201, description: 'Payment method created' })

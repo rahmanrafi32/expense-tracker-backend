@@ -45,6 +45,8 @@ function setup(loans: ReturnType<typeof loan>[]) {
       }),
     },
     transaction: {
+      // No income recorded so far this month.
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
       groupBy: jest.fn().mockResolvedValue([
         { type: 'INCOME', _sum: { amount: decimal('1000') } },
         { type: 'EXPENSE', _sum: { amount: decimal('100') } },

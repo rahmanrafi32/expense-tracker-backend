@@ -51,18 +51,6 @@ export class CategoryController {
     );
   }
 
-  @Get('user-specific')
-  @ApiOperation({ summary: 'Get user-specific categories only' })
-  @ApiResponse({
-    status: 200,
-    description: 'List of user-specific categories',
-  })
-  async getUserSpecificCategories(
-    @Request() req: AuthenticatedRequest,
-  ): Promise<Category[]> {
-    return this.categoryService.getUserSpecificCategories(req.user.userId);
-  }
-
   @Get('default')
   @ApiOperation({ summary: 'Get default categories (shared across users)' })
   @ApiResponse({

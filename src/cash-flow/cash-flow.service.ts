@@ -1,13 +1,45 @@
 import { loanProgress } from '../loans/loans.service';
 import { dpsProgress, installmentDueDate } from '../dps/dps-progress';
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, TransactionType } from '@prisma/client';
+import {
+  BookType,
+  Prisma,
+  RecurringKind,
+  TransactionType,
+} from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { SpendingTrendsService } from '../spending-trends/spending-trends.service';
-import { GetCashFlowDto, CashFlowDayDto } from './dto/cash-flow-query.dto';
-import dayjs from 'dayjs';
+import {
+  GetCashFlowDto,
+  CashFlowDayDto,
+  GetCashFlowMonthsDto,
+  CashFlowMonthDto,
+} from './dto/cash-flow-query.dto';
+import dayjs, { Dayjs } from 'dayjs';
 import { netOfTypeTotals, signedAmount } from '../utils/transaction-sign';
 import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense-frequency.constants';
+import { FlowCalendar, FlowKind, emptyFlows, Flows } from './flow-calendar';
+
+/** One projected day: the balance at its end and what moved that day. */
+type ProjectedDay = { date: Dayjs; balance: Prisma.Decimal; flows: Flows };
+
+type Projection = {
+  today: Dayjs;
+  /** The balance at the end of today, from everything recorded so far. */
+  startBalance: Prisma.Decimal;
+  /** From tomorrow to the end date. */
+  days: ProjectedDay[];
+};
+
+/** A response amount, rounded to 2 places. */
+function toAmount(value: Prisma.Decimal): number {
+  return value.toDecimalPlaces(2).toNumber();
+}
+
+/** Money going out (a negative flow) as a positive amount; nothing is 0, never −0. */
+function outgoing(flow: Prisma.Decimal): number {
+  return toAmount(new Prisma.Decimal(0).minus(flow));
+}
 
 @Injectable()
 export class CashFlowService {
@@ -16,29 +48,120 @@ export class CashFlowService {
     private readonly spendingTrendsService: SpendingTrendsService,
   ) {}
 
-  private addEvent(
-    events: Map<string, Prisma.Decimal>,
-    date: dayjs.Dayjs,
-    amount: Prisma.Decimal,
-  ) {
-    const dateKey = date.format('YYYY-MM-DD');
-    events.set(
-      dateKey,
-      (events.get(dateKey) ?? new Prisma.Decimal(0)).plus(amount),
-    );
-  }
-
+  /** The projected balance at the end of each day, from today. */
   async getTimeline(
     userId: string,
     dto: GetCashFlowDto,
   ): Promise<CashFlowDayDto[]> {
-    const daysToProject = dto.days || 90;
+    const today = dayjs().startOf('day');
+    const projection = await this.project(
+      userId,
+      dto.bookId,
+      today.add(dto.days || 90, 'day'),
+    );
+
+    return [
+      {
+        date: projection.today.format('YYYY-MM-DD'),
+        balance: toAmount(projection.startBalance),
+        isShortfall: projection.startBalance.isNegative(),
+      },
+      ...projection.days.map((day) => ({
+        date: day.date.format('YYYY-MM-DD'),
+        balance: toAmount(day.balance),
+        isShortfall: day.balance.isNegative(),
+      })),
+    ];
+  }
+
+  /**
+   * The rest of this month (`partial`, from tomorrow), then the next `months` calendar months,
+   * each with what is expected to come in and go out, by kind, and the balance at its end.
+   * Built from the same projection as the timeline, so the two agree.
+   */
+  async getMonths(
+    userId: string,
+    dto: GetCashFlowMonthsDto,
+  ): Promise<CashFlowMonthDto[]> {
+    const months = dto.months ?? 3;
+    const thisMonth = dayjs().startOf('month');
+    const lastDay = thisMonth
+      .add(months, 'month')
+      .endOf('month')
+      .startOf('day');
+    const projection = await this.project(userId, dto.bookId, lastDay);
+
+    // The projection starts tomorrow: the current month is its rest (none on its last day).
+    const result: CashFlowMonthDto[] = [];
+    let current:
+      | {
+          month: Dayjs;
+          openingBalance: Prisma.Decimal;
+          flows: Flows;
+          closing: Prisma.Decimal;
+        }
+      | undefined;
+    const finish = () => {
+      if (!current) return;
+      result.push({
+        month: current.month.format('YYYY-MM'),
+        openingBalance: toAmount(current.openingBalance),
+        income: toAmount(current.flows.income),
+        // Money going out is reported as a positive amount.
+        spending: outgoing(current.flows.spending),
+        bills: outgoing(current.flows.bills),
+        toSavings: outgoing(current.flows.toSavings),
+        other: toAmount(current.flows.other),
+        endBalance: toAmount(current.closing),
+        partial: current.month.isSame(thisMonth, 'month'),
+      });
+    };
+
+    for (const day of projection.days) {
+      if (!current || !day.date.isSame(current.month, 'month')) {
+        finish();
+        current = {
+          month: day.date.startOf('month'),
+          openingBalance: current?.closing ?? projection.startBalance,
+          flows: emptyFlows(),
+          closing: day.balance,
+        };
+      }
+      for (const kind of Object.keys(day.flows) as FlowKind[])
+        current.flows[kind] = current.flows[kind].plus(day.flows[kind]);
+      current.closing = day.balance;
+    }
+    finish();
+    return result;
+  }
+
+  /**
+   * Projects the book's balance day by day, from tomorrow to `endDate`. Each day adds:
+   * - **income:** planned income rows, or else the average monthly income (the book's monthly
+   *   income when there is no history) on the usual payday (the 1st when it isn't known). This
+   *   month gets only what hasn't arrived yet, and only while payday is still ahead;
+   * - **spending:** planned expense rows and the average day-to-day spending, spread over the
+   *   days of each month (the book's expected monthly expenses when there is no history);
+   * - **bills:** recurring bills on their due dates (an overdue one, still owed, on the first
+   *   day), and standalone sinking funds' targets on their deadlines. Money saved in a fund
+   *   stays in the balance, so the whole target goes out then. A bill's own fund isn't counted:
+   *   it is the same money as the bill;
+   * - **to savings:** recurring transfers to a savings (ESCROW) book, and DPS installments;
+   * - **other:** loans, DPS payouts, planned transfers, recurring transfers to other books.
+   *
+   * A recurring transfer between two wallets of this book doesn't change its balance, so it is
+   * left out.
+   */
+  private async project(
+    userId: string,
+    bookId: string,
+    endDate: Dayjs,
+  ): Promise<Projection> {
     const today = dayjs().startOf('day');
     const projectionStartDate = today.add(1, 'day');
-    const endDate = today.add(daysToProject, 'day');
 
     const book = await this.prisma.book.findFirst({
-      where: { id: dto.bookId, userId },
+      where: { id: bookId, userId },
       select: {
         monthlyIncome: true,
         expectedMonthlyExpenses: true,
@@ -55,19 +178,20 @@ export class CashFlowService {
       sinkingFunds,
       loans,
       dpsAccounts,
+      incomeSoFar,
     ] = await Promise.all([
-      this.spendingTrendsService.getSpendingTrendForBook(dto.bookId),
+      this.spendingTrendsService.getSpendingTrendForBook(bookId),
       this.prisma.transaction.groupBy({
         by: ['type'],
         where: {
-          bookId: dto.bookId,
+          bookId,
           date: { lte: today.endOf('day').toDate() },
         },
         _sum: { amount: true },
       }),
       this.prisma.transaction.findMany({
         where: {
-          bookId: dto.bookId,
+          bookId,
           date: {
             gte: projectionStartDate.toDate(),
             lte: endDate.endOf('day').toDate(),
@@ -83,43 +207,64 @@ export class CashFlowService {
       }),
       this.prisma.reccuringExpenses.findMany({
         where: {
-          bookId: dto.bookId,
+          bookId,
           nextDueDate: { lte: endDate.endOf('day').toDate() },
+        },
+        include: {
+          transferToWallet: {
+            select: { bookId: true, book: { select: { type: true } } },
+          },
         },
       }),
       this.prisma.sinkingFund.findMany({
         where: {
-          bookId: dto.bookId,
+          bookId,
+          recurringExpenseId: null,
           deadline: {
             gte: projectionStartDate.toDate(),
             lte: endDate.endOf('day').toDate(),
           },
-          savedAmount: { lt: this.prisma.sinkingFund.fields.targetAmount },
         },
+        select: { targetAmount: true, deadline: true },
       }),
       this.prisma.loan.findMany({
         where: {
-          bookId: dto.bookId,
+          bookId,
           expectedPayoffDate: { lte: endDate.endOf('day').toDate() },
         },
         include: { repayments: true },
       }),
       this.prisma.dps.findMany({
-        where: { bookId: dto.bookId, status: 'ACTIVE' },
+        where: { bookId, status: 'ACTIVE' },
         include: { installments: true },
+      }),
+      // Ordinary income received so far this month (as the averages count it).
+      this.prisma.transaction.aggregate({
+        where: {
+          bookId,
+          type: TransactionType.INCOME,
+          loanId: null,
+          dpsId: null,
+          emergencyFundId: null,
+          date: {
+            gte: today.startOf('month').toDate(),
+            lte: today.endOf('day').toDate(),
+          },
+        },
+        _sum: { amount: true },
       }),
     ]);
 
     // Transfers and opening balances move the book's cash, so they count here too.
-    let currentBalance = netOfTypeTotals(balanceTotals);
+    const startBalance = netOfTypeTotals(balanceTotals);
+    const calendar = new FlowCalendar();
 
-    const transactionEvents = new Map<string, Prisma.Decimal>();
     const incomeMonthsWithPlans = new Set<string>();
     for (const transaction of futureTransactions) {
       const transactionDate = dayjs(transaction.date).startOf('day');
-      this.addEvent(
-        transactionEvents,
+      calendar.add(
         transactionDate,
+        plannedRowKind(transaction),
         signedAmount(transaction.type, transaction.amount),
       );
       if (
@@ -137,9 +282,9 @@ export class CashFlowService {
       const eventDate = dueDay.isBefore(projectionStartDate, 'day')
         ? projectionStartDate
         : dueDay;
-      this.addEvent(
-        transactionEvents,
+      calendar.add(
         eventDate,
+        'other',
         loan.direction === 'LENT'
           ? loan.outstandingAmount
           : loan.outstandingAmount.negated(),
@@ -153,11 +298,11 @@ export class CashFlowService {
       for (let n = progress.paidCount + 1; n <= dps.tenureMonths; n += 1) {
         const dueDay = dayjs(installmentDueDate(dps.startDate, n));
         if (dueDay.isAfter(endDate, 'day')) break;
-        this.addEvent(
-          transactionEvents,
+        calendar.add(
           dueDay.isBefore(projectionStartDate, 'day')
             ? projectionStartDate
             : dueDay,
+          'toSavings',
           dps.installmentAmount.negated(),
         );
       }
@@ -166,104 +311,134 @@ export class CashFlowService {
         progress.expectedMaturityAmount &&
         !maturityDay.isAfter(endDate, 'day')
       )
-        this.addEvent(
-          transactionEvents,
+        calendar.add(
           maturityDay.isBefore(projectionStartDate, 'day')
             ? projectionStartDate
             : maturityDay,
+          'other',
           progress.expectedMaturityAmount,
         );
     }
 
-    const syntheticIncomeEvents = new Map<string, Prisma.Decimal>();
     const incomeProjection =
       spendingTrend.monthsWithIncome > 0
         ? new Prisma.Decimal(spendingTrend.averageMonthlyIncome)
         : new Prisma.Decimal(book.monthlyIncome);
-    let incomeMonth = projectionStartDate.startOf('month');
-    if (incomeMonth.isSame(today, 'month')) {
-      incomeMonth = incomeMonth.add(1, 'month');
-    }
-    while (
-      incomeMonth.isBefore(endDate) ||
-      incomeMonth.isSame(endDate, 'month')
+    const payday = spendingTrend.typicalIncomeDay ?? null;
+    const paydayIn = (month: Dayjs) =>
+      month.date(Math.min(payday ?? 1, month.daysInMonth()));
+    for (
+      let month = today.startOf('month');
+      !month.isAfter(endDate, 'month');
+      month = month.add(1, 'month')
     ) {
-      if (!incomeMonthsWithPlans.has(incomeMonth.format('YYYY-MM'))) {
-        this.addEvent(syntheticIncomeEvents, incomeMonth, incomeProjection);
+      if (incomeMonthsWithPlans.has(month.format('YYYY-MM'))) continue;
+      const day = paydayIn(month);
+      if (!month.isSame(today, 'month')) {
+        calendar.add(day, 'income', incomeProjection);
+        continue;
       }
-      incomeMonth = incomeMonth.add(1, 'month');
+      // This month: once payday has passed its income is in the balance already (or isn't
+      // coming); before it, expect the rest of the usual income on payday.
+      if (payday === null || !day.isAfter(today, 'day')) continue;
+      const stillToCome = incomeProjection.minus(
+        incomeSoFar._sum.amount ?? new Prisma.Decimal(0),
+      );
+      if (stillToCome.gt(0)) calendar.add(day, 'income', stillToCome);
     }
 
-    const billEvents = new Map<string, Prisma.Decimal>();
     for (const bill of recurringBills) {
+      const kind = recurringKind(bookId, bill);
+      if (!kind) continue;
       let billDueDate = dayjs(bill.nextDueDate).startOf('day');
       const frequencyMonths = EXPENSE_FREQUENCY_MONTHS[bill.frequency];
 
-      while (billDueDate.isBefore(projectionStartDate, 'day')) {
-        billDueDate = billDueDate.add(frequencyMonths, 'month');
+      // Due today or earlier and not paid: still owed, so it goes out on the first day.
+      if (billDueDate.isBefore(projectionStartDate, 'day')) {
+        calendar.add(
+          projectionStartDate,
+          kind,
+          new Prisma.Decimal(bill.amount).negated(),
+        );
+        while (billDueDate.isBefore(projectionStartDate, 'day'))
+          billDueDate = billDueDate.add(frequencyMonths, 'month');
       }
 
       while (
         billDueDate.isBefore(endDate, 'day') ||
         billDueDate.isSame(endDate, 'day')
       ) {
-        this.addEvent(billEvents, billDueDate, new Prisma.Decimal(bill.amount));
+        calendar.add(
+          billDueDate,
+          kind,
+          new Prisma.Decimal(bill.amount).negated(),
+        );
         billDueDate = billDueDate.add(frequencyMonths, 'month');
       }
     }
 
-    const sinkingEvents = new Map<string, Prisma.Decimal>();
     for (const fund of sinkingFunds) {
-      const remaining = new Prisma.Decimal(fund.targetAmount).minus(
-        new Prisma.Decimal(fund.savedAmount),
+      calendar.add(
+        dayjs(fund.deadline).startOf('day'),
+        'bills',
+        new Prisma.Decimal(fund.targetAmount).negated(),
       );
-      if (remaining.gt(0)) {
-        this.addEvent(
-          sinkingEvents,
-          dayjs(fund.deadline).startOf('day'),
-          remaining,
-        );
-      }
     }
 
     const effectiveMonthlyExpense =
       spendingTrend.monthsWithExpense > 0
         ? new Prisma.Decimal(spendingTrend.averageMonthly)
         : new Prisma.Decimal(book.expectedMonthlyExpenses);
-    const timeline: CashFlowDayDto[] = [
-      {
-        date: today.format('YYYY-MM-DD'),
-        balance: currentBalance.toDecimalPlaces(2).toNumber(),
-        isShortfall: currentBalance.isNegative(),
-      },
-    ];
 
+    const days: ProjectedDay[] = [];
+    let balance = startBalance;
     let currentDate = projectionStartDate;
     while (
       currentDate.isBefore(endDate, 'day') ||
       currentDate.isSame(endDate, 'day')
     ) {
-      const dateKey = currentDate.format('YYYY-MM-DD');
-      currentBalance = currentBalance
-        .plus(transactionEvents.get(dateKey) ?? new Prisma.Decimal(0))
-        .plus(syntheticIncomeEvents.get(dateKey) ?? new Prisma.Decimal(0))
-        .minus(billEvents.get(dateKey) ?? new Prisma.Decimal(0))
-        .minus(sinkingEvents.get(dateKey) ?? new Prisma.Decimal(0));
-
+      const flows = calendar.flowsOn(currentDate);
       const dailyBurnRate = effectiveMonthlyExpense.div(
         currentDate.daysInMonth(),
       );
-      currentBalance = currentBalance.minus(dailyBurnRate);
-
-      timeline.push({
-        date: dateKey,
-        balance: currentBalance.toDecimalPlaces(2).toNumber(),
-        isShortfall: currentBalance.isNegative(),
-      });
-
+      balance = balance.plus(calendar.netOn(currentDate)).minus(dailyBurnRate);
+      flows.spending = flows.spending.minus(dailyBurnRate);
+      days.push({ date: currentDate, balance, flows });
       currentDate = currentDate.add(1, 'day');
     }
 
-    return timeline;
+    return { today, startBalance, days };
   }
+}
+
+/** Where a planned (future-dated) row counts. */
+function plannedRowKind(row: {
+  type: TransactionType;
+  loanId: string | null;
+  dpsId: string | null;
+}): FlowKind {
+  if (row.loanId) return 'other';
+  if (row.dpsId)
+    return row.type === TransactionType.EXPENSE ? 'toSavings' : 'other';
+  if (row.type === TransactionType.INCOME) return 'income';
+  if (row.type === TransactionType.EXPENSE) return 'spending';
+  return 'other';
+}
+
+/**
+ * Where a recurring payment counts: a bill is a bill; a transfer to a savings (ESCROW) book is
+ * savings; a transfer to another book, or whose target was deleted, is other. A transfer between
+ * two wallets of this book changes nothing (null).
+ */
+function recurringKind(
+  bookId: string,
+  payment: {
+    kind: RecurringKind;
+    transferToWallet: { bookId: string; book: { type: BookType } } | null;
+  },
+): FlowKind | null {
+  if (payment.kind !== RecurringKind.TRANSFER) return 'bills';
+  const target = payment.transferToWallet;
+  if (target?.bookId === bookId) return null;
+  return target?.book.type === BookType.ESCROW ? 'toSavings' : 'other';
 }

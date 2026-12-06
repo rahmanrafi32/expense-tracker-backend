@@ -354,17 +354,21 @@ export class AllocationService {
       },
     });
 
-    await this.reconcileBook(tx, bookId, allocationDate);
+    await this.reconcileBook(tx, bookId, allocationDate, batch.id);
 
-    const reconciledBatch = await tx.allocationBatch.findUniqueOrThrow({
-      where: { id: batch.id },
-      select: { unallocatedAmount: true },
-    });
+    // Goals get what is left of this money after the funds: what arrived (less any emergency
+    // repayment), at most what the book still has unallocated. That is the same amount whichever
+    // money paid the funds. It comes from this money first, then from older unallocated money.
+    const sources = await this.unallocatedBatches(tx, bookId, batch.id);
+    let goalBudget = Prisma.Decimal.min(
+      remaining,
+      sources.reduce(
+        (total, source) => total.plus(source.unallocatedAmount),
+        new Prisma.Decimal(0),
+      ),
+    );
 
-    remaining = new Prisma.Decimal(reconciledBatch.unallocatedAmount);
-    allocatedAmount = amount.minus(remaining);
-
-    if (remaining.gt(0)) {
+    if (goalBudget.gt(0)) {
       const goals = await tx.goal.findMany({
         where: {
           bookId,
@@ -378,84 +382,62 @@ export class AllocationService {
       });
 
       for (const goal of goals) {
-        if (remaining.isZero()) {
-          break;
-        }
-
-        const targetAmount = new Prisma.Decimal(goal.targetAmount);
-        const savedAmount = new Prisma.Decimal(goal.savedAmount);
+        if (goalBudget.isZero()) break;
 
         const requiredAmount = Prisma.Decimal.max(
-          targetAmount.minus(savedAmount),
+          new Prisma.Decimal(goal.targetAmount).minus(goal.savedAmount),
           new Prisma.Decimal(0),
         );
+        const allocationAmount = Prisma.Decimal.min(goalBudget, requiredAmount);
+        if (allocationAmount.lte(0)) continue;
 
-        if (requiredAmount.isZero()) {
-          continue;
+        let toPlace = allocationAmount;
+        for (const source of sources) {
+          if (toPlace.isZero()) break;
+          if (source.unallocatedAmount.lte(0)) continue;
+
+          const contribution = Prisma.Decimal.min(
+            source.unallocatedAmount,
+            toPlace,
+          );
+          const reserve = await tx.reserveAllocation.create({
+            data: {
+              batchId: source.id,
+              type: 'GOAL',
+              amount: contribution,
+              goalId: goal.id,
+              note: `Automatic allocation for ${goal.name}`,
+            },
+          });
+          await tx.goalDeposit.create({
+            data: {
+              goalId: goal.id,
+              amount: contribution,
+              date: allocationDate,
+              note: 'Automatic allocation',
+              reserveAllocationId: reserve.id,
+            },
+          });
+          await tx.allocationBatch.update({
+            where: { id: source.id },
+            data: {
+              allocatedAmount: { increment: contribution },
+              unallocatedAmount: { decrement: contribution },
+            },
+          });
+
+          source.unallocatedAmount =
+            source.unallocatedAmount.minus(contribution);
+          toPlace = toPlace.minus(contribution);
         }
-
-        const allocationAmount = Prisma.Decimal.min(remaining, requiredAmount);
-
-        if (allocationAmount.lte(0)) {
-          continue;
-        }
-
-        const reserve = await tx.reserveAllocation.create({
-          data: {
-            batchId: batch.id,
-            type: 'GOAL',
-            amount: allocationAmount,
-            goalId: goal.id,
-            note: `Automatic allocation for ${goal.name}`,
-          },
-        });
-
-        await tx.goalDeposit.create({
-          data: {
-            goalId: goal.id,
-            amount: allocationAmount,
-            date: allocationDate,
-            note: 'Automatic allocation',
-            reserveAllocationId: reserve.id,
-          },
-        });
 
         await tx.goal.update({
-          where: {
-            id: goal.id,
-          },
-          data: {
-            savedAmount: {
-              increment: allocationAmount,
-            },
-          },
+          where: { id: goal.id },
+          data: { savedAmount: { increment: allocationAmount } },
         });
-
-        remaining = Prisma.Decimal.max(
-          remaining.minus(allocationAmount),
-          new Prisma.Decimal(0),
-        );
-
-        allocatedAmount = allocatedAmount.plus(allocationAmount);
+        goalBudget = goalBudget.minus(allocationAmount);
       }
     }
-
-    const unallocatedAmount = Prisma.Decimal.max(
-      amount.minus(allocatedAmount),
-      new Prisma.Decimal(0),
-    );
-
-    const finalAllocatedAmount = amount.minus(unallocatedAmount);
-
-    await tx.allocationBatch.update({
-      where: {
-        id: batch.id,
-      },
-      data: {
-        allocatedAmount: finalAllocatedAmount,
-        unallocatedAmount,
-      },
-    });
 
     return tx.allocationBatch.findUnique({
       where: {
@@ -676,10 +658,36 @@ export class AllocationService {
       });
   }
 
+  /** The book's unallocated money: `firstBatchId` first, then the rest, oldest first. */
+  private async unallocatedBatches(
+    tx: Prisma.TransactionClient,
+    bookId: string,
+    firstBatchId: string,
+  ) {
+    const first = await tx.allocationBatch.findUniqueOrThrow({
+      where: { id: firstBatchId },
+      select: { id: true, unallocatedAmount: true },
+    });
+    const older = await tx.allocationBatch.findMany({
+      where: {
+        bookId,
+        id: { not: firstBatchId },
+        unallocatedAmount: { gt: 0 },
+      },
+      orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, unallocatedAmount: true },
+    });
+    return [first, ...older].map((batch) => ({
+      id: batch.id,
+      unallocatedAmount: new Prisma.Decimal(batch.unallocatedAmount),
+    }));
+  }
+
   async reconcileBook(
     tx: Prisma.TransactionClient,
     bookId: string,
     allocationDate = dayjs().toDate(),
+    firstBatchId?: string,
   ) {
     const batches = await tx.allocationBatch.findMany({
       where: { bookId, unallocatedAmount: { gt: 0 } },
@@ -694,10 +702,16 @@ export class AllocationService {
       },
     });
 
-    const availableBatches = batches.map((batch) => ({
-      id: batch.id,
-      unallocatedAmount: new Prisma.Decimal(batch.unallocatedAmount),
-    }));
+    // The money that started this run pays first, so each arrival is credited with what it
+    // paid for (Insights reports it per transfer); older unallocated money covers the rest.
+    const availableBatches = batches
+      .map((batch) => ({
+        id: batch.id,
+        unallocatedAmount: new Prisma.Decimal(batch.unallocatedAmount),
+      }))
+      .sort(
+        (a, b) => Number(b.id === firstBatchId) - Number(a.id === firstBatchId),
+      );
 
     for (const fund of funds) {
       const availableAmount = availableBatches.reduce(

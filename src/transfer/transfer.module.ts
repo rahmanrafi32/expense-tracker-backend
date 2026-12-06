@@ -8,5 +8,6 @@ import { TransferService } from './transfer.service';
   imports: [AllocationModule],
   controllers: [TransferController],
   providers: [TransferService, BalanceService],
+  exports: [TransferService],
 })
 export class TransferModule {}

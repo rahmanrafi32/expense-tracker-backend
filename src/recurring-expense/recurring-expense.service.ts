@@ -9,6 +9,7 @@ import {
   ExpenseStatus,
   Prisma,
   ReccuringExpenses,
+  RecurringKind,
   TransactionType,
 } from '@prisma/client';
 import { CreateRecurringExpenseDto } from './dto/create-recurring-expense';
@@ -21,6 +22,16 @@ import { AllocationService } from '../allocation/allocation.service';
 import { getRemainingDuration } from '../utils/date-duration';
 import { placeRow } from '../wallet/wallet-guard';
 import { localCalendarDay } from '../utils/date';
+import { TransferService } from '../transfer/transfer.service';
+import { checkTransferTarget } from './recurring-transfer-target';
+
+/** The wallet a recurring transfer goes to, as the list shows it. */
+const TRANSFER_TARGET_SELECT = {
+  id: true,
+  name: true,
+  bookId: true,
+  book: { select: { name: true } },
+} satisfies Prisma.BookWalletSelect;
 
 @Injectable()
 export class RecurringExpenseService {
@@ -28,6 +39,7 @@ export class RecurringExpenseService {
     private readonly prisma: PrismaService,
     private balanceService: BalanceService,
     private readonly allocationService: AllocationService,
+    private readonly transferService: TransferService,
   ) {}
 
   /** Retrying with the same client `id` returns the existing expense (see client-id.ts). */
@@ -66,16 +78,14 @@ export class RecurringExpenseService {
       throw new BadRequestException('Amount must be greater than zero');
     }
 
-    const category = await this.prisma.category.findFirst({
-      where: {
-        id: dto.categoryId,
-        OR: [{ userId }, { isDefault: true, userId: null }],
-      },
-    });
-
-    if (!category) {
-      throw new BadRequestException('Category not found.');
-    }
+    const isTransfer = dto.kind === RecurringKind.TRANSFER;
+    const targetWalletId = dto.transferToWalletId;
+    if (isTransfer && !targetWalletId)
+      throw new BadRequestException('Pick the wallet the money goes to');
+    // A transfer is neither income nor spending, so it has no category.
+    const category = isTransfer
+      ? null
+      : await this.findCategoryOrThrow(userId, dto.categoryId);
 
     const created = await this.prisma.$transaction(
       async (tx: Prisma.TransactionClient) => {
@@ -86,13 +96,24 @@ export class RecurringExpenseService {
           paymentMethodId: dto.paymentMethodId,
           date: new Date(),
         });
+        const target =
+          isTransfer && targetWalletId
+            ? await checkTransferTarget(
+                tx,
+                userId,
+                { bookId: dto.bookId, walletId: wallet.walletId },
+                targetWalletId,
+              )
+            : null;
         const recurringExpense = await tx.reccuringExpenses.create({
           data: {
             id: dto.id,
             bookId: dto.bookId,
             name: dto.name,
             amount: decimalAmount,
-            categoryId: category.id,
+            kind: isTransfer ? RecurringKind.TRANSFER : RecurringKind.EXPENSE,
+            transferToWalletId: target?.walletId ?? null,
+            categoryId: category?.id ?? null,
             paymentMethodId: wallet.paymentMethodId,
             walletId: wallet.walletId,
             frequency: dto.frequency,
@@ -101,7 +122,9 @@ export class RecurringExpenseService {
           },
         });
 
-        if (dto.frequency !== 'MONTHLY') {
+        // A bill that isn't monthly is saved up for in a sinking fund. A transfer is the
+        // saving itself, so it never gets one.
+        if (category && dto.frequency !== 'MONTHLY') {
           await tx.sinkingFund.create({
             data: {
               bookId: dto.bookId,
@@ -120,6 +143,23 @@ export class RecurringExpenseService {
     );
 
     return this.findCreated(created);
+  }
+
+  /** The user's own category or a built-in one; a bill must have one. */
+  private async findCategoryOrThrow(
+    userId: string,
+    categoryId: string | undefined,
+  ) {
+    const category = categoryId
+      ? await this.prisma.category.findFirst({
+          where: {
+            id: categoryId,
+            OR: [{ userId }, { isDefault: true, userId: null }],
+          },
+        })
+      : null;
+    if (!category) throw new BadRequestException('Category not found.');
+    return category;
   }
 
   /** The shape returned by `create`. */
@@ -195,6 +235,7 @@ export class RecurringExpenseService {
         category: { select: { id: true, name: true } },
         paymentMethod: { select: { id: true, name: true } },
         wallet: { select: { id: true, name: true } },
+        transferToWallet: { select: TRANSFER_TARGET_SELECT },
         sinkingFund: {
           select: {
             id: true,
@@ -213,6 +254,7 @@ export class RecurringExpenseService {
       bookId: b.bookId,
       name: b.name,
       amount: b.amount,
+      kind: b.kind,
       frequency: b.frequency,
       nextDueDate: b.nextDueDate,
       createdAt: b.createdAt,
@@ -223,6 +265,15 @@ export class RecurringExpenseService {
       // The wallet it is paid from; null for the book's main wallet.
       walletId: b.walletId,
       wallet: b.wallet,
+      // A transfer's target; null for a bill, and for a transfer whose wallet was deleted.
+      transferTo: b.transferToWallet
+        ? {
+            walletId: b.transferToWallet.id,
+            walletName: b.transferToWallet.name,
+            bookId: b.transferToWallet.bookId,
+            bookName: b.transferToWallet.book.name,
+          }
+        : null,
       sinkingFund: b.sinkingFund,
 
       ...this.computeExpenseDisplay(b, now),
@@ -234,6 +285,7 @@ export class RecurringExpenseService {
       where: { id, book: { userId } },
       include: {
         category: { select: { name: true } },
+        transferToWallet: { select: { id: true, bookId: true } },
         sinkingFund: {
           select: {
             id: true,
@@ -261,6 +313,8 @@ export class RecurringExpenseService {
 
   async update(userId: string, id: string, dto: UpdateRecurringExpenseDto) {
     const expense = await this.getExpenseOrThrow(userId, id);
+    const kind = dto.kind ?? expense.kind;
+    const isTransfer = kind === RecurringKind.TRANSFER;
 
     if (dto.amount !== undefined) {
       const decimalAmount = new Prisma.Decimal(dto.amount);
@@ -273,7 +327,9 @@ export class RecurringExpenseService {
         throw new BadRequestException('Amount must be greater than zero');
       }
 
+      // A transfer lets its fund go (below), so only a bill keeps this rule.
       if (
+        !isTransfer &&
         expense.sinkingFund &&
         decimalAmount.lt(new Prisma.Decimal(expense.sinkingFund.savedAmount))
       ) {
@@ -291,25 +347,24 @@ export class RecurringExpenseService {
     if (dto.frequency !== undefined) data.frequency = dto.frequency;
     if (dto.nextDueDate !== undefined)
       data.nextDueDate = dayjs(dto.nextDueDate).toDate();
+    if (kind !== expense.kind) data.kind = kind;
 
     let categoryId = expense.categoryId;
 
-    if (dto.categoryId !== undefined) {
-      const category = await this.prisma.category.findFirst({
-        where: {
-          id: dto.categoryId,
-          OR: [{ userId }, { isDefault: true, userId: null }],
-        },
-      });
-
-      if (!category) {
-        throw new BadRequestException('Category not found.');
-      }
-
+    if (isTransfer) {
+      // A transfer is neither income nor spending, so it has no category.
+      data.categoryId = null;
+      categoryId = null;
+    } else if (dto.categoryId !== undefined) {
+      const category = await this.findCategoryOrThrow(userId, dto.categoryId);
       data.categoryId = category.id;
       categoryId = category.id;
+    } else if (expense.kind === RecurringKind.TRANSFER) {
+      // Turning a transfer back into a bill: a bill needs a category.
+      throw new BadRequestException('Choose a category for this bill');
     }
 
+    let walletId = expense.walletId;
     if (dto.walletId !== undefined || dto.paymentMethodId !== undefined) {
       const wallet = await placeRow(this.prisma, userId, {
         bookId: expense.bookId,
@@ -320,6 +375,24 @@ export class RecurringExpenseService {
       });
       data.paymentMethodId = wallet.paymentMethodId;
       data.walletId = wallet.walletId;
+      walletId = wallet.walletId;
+    }
+
+    if (isTransfer) {
+      // Checked again whenever either end may have changed, so the two stay different wallets.
+      const targetWalletId =
+        dto.transferToWalletId ?? expense.transferToWalletId;
+      if (!targetWalletId)
+        throw new BadRequestException('Pick the wallet the money goes to');
+      const target = await checkTransferTarget(
+        this.prisma,
+        userId,
+        { bookId: expense.bookId, walletId },
+        targetWalletId,
+      );
+      data.transferToWalletId = target.walletId;
+    } else if (expense.transferToWalletId) {
+      data.transferToWalletId = null;
     }
 
     const updatedId = await this.prisma.$transaction(
@@ -330,14 +403,16 @@ export class RecurringExpenseService {
         });
 
         const updatedFrequency = dto.frequency ?? expense.frequency;
+        // Only a bill that isn't monthly is saved up for; a transfer is the saving itself.
+        const needsFund = !isTransfer && updatedFrequency !== 'MONTHLY';
         let createdSinkingFund = false;
 
-        if (updatedFrequency === 'MONTHLY' && expense.sinkingFund) {
+        if (!needsFund && expense.sinkingFund) {
           await tx.sinkingFund.update({
             where: { id: expense.sinkingFund.id },
             data: { recurringExpenseId: null },
           });
-        } else if (updatedFrequency !== 'MONTHLY' && expense.sinkingFund) {
+        } else if (needsFund && expense.sinkingFund) {
           const sinkingFundData: Prisma.SinkingFundUncheckedUpdateInput = {};
 
           if (dto.name !== undefined) {
@@ -362,7 +437,7 @@ export class RecurringExpenseService {
               data: sinkingFundData,
             });
           }
-        } else if (updatedFrequency !== 'MONTHLY') {
+        } else if (needsFund) {
           await tx.sinkingFund.create({
             data: {
               bookId: expense.bookId,
@@ -404,6 +479,9 @@ export class RecurringExpenseService {
   async markPaid(userId: string, id: string): Promise<ReccuringExpenses> {
     const expense = await this.getExpenseOrThrow(userId, id);
 
+    if (expense.kind === RecurringKind.TRANSFER)
+      return this.markTransferPaid(userId, expense);
+
     if (expense.sinkingFund) {
       const requiredAmount = new Prisma.Decimal(
         expense.sinkingFund.targetAmount,
@@ -420,8 +498,7 @@ export class RecurringExpenseService {
       }
     }
 
-    const months = EXPENSE_FREQUENCY_MONTHS[expense.frequency];
-    const nextDueDate = dayjs(expense.nextDueDate).add(months, 'month');
+    const nextDueDate = nextDueDateAfter(expense);
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const paymentDate = dayjs();
@@ -483,6 +560,70 @@ export class RecurringExpenseService {
 
       return updated;
     });
+  }
+
+  /**
+   * Pays a recurring transfer: records a normal transfer, now, from the payment's wallet to its
+   * target (allocated in an ESCROW target, as any transfer is), linked to the payment, and moves
+   * the due date on. Nothing is counted as income or spending.
+   */
+  private async markTransferPaid(
+    userId: string,
+    payment: {
+      id: string;
+      bookId: string;
+      name: string;
+      amount: Prisma.Decimal;
+      walletId: string | null;
+      frequency: ReccuringExpenses['frequency'];
+      nextDueDate: Date;
+      transferToWallet: { id: string; bookId: string } | null;
+    },
+  ): Promise<ReccuringExpenses> {
+    const target = payment.transferToWallet;
+    if (!target)
+      throw new BadRequestException(
+        `The wallet ${payment.name} goes to was deleted. Edit it and pick where the money goes`,
+      );
+
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await this.transferService.createInTx(
+        tx,
+        userId,
+        {
+          fromBookId: payment.bookId,
+          fromWalletId:
+            payment.walletId ?? (await this.mainWalletId(tx, payment.bookId)),
+          toBookId: target.bookId,
+          toWalletId: target.id,
+          amount: new Prisma.Decimal(payment.amount).toFixed(2),
+          date: new Date().toISOString(),
+          remark: payment.name,
+        },
+        { recurringExpenseId: payment.id },
+      );
+      return tx.reccuringExpenses.update({
+        where: { id: payment.id },
+        data: {
+          status: ExpenseStatus.PAID,
+          nextDueDate: nextDueDateAfter(payment).toDate(),
+        },
+      });
+    });
+  }
+
+  /** The book's main wallet, which a payment saved without a wallet id is paid from. */
+  private async mainWalletId(
+    tx: Prisma.TransactionClient,
+    bookId: string,
+  ): Promise<string> {
+    const main = await tx.bookWallet.findFirst({
+      where: { bookId, isMain: true },
+      select: { id: true },
+    });
+    if (!main)
+      throw new BadRequestException("Add this book's main wallet first.");
+    return main.id;
   }
 
   async remove(userId: string, id: string): Promise<ReccuringExpenses> {
@@ -563,4 +704,15 @@ export class RecurringExpenseService {
       })),
     };
   }
+}
+
+/** The due date after this one, one period on. */
+function nextDueDateAfter(payment: {
+  frequency: ReccuringExpenses['frequency'];
+  nextDueDate: Date;
+}): Dayjs {
+  return dayjs(payment.nextDueDate).add(
+    EXPENSE_FREQUENCY_MONTHS[payment.frequency],
+    'month',
+  );
 }

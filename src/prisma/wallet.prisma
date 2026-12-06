@@ -37,6 +37,7 @@ model BookWallet {
   archivedAt           DateTime?
   rows                 Transaction[]       @relation("WalletRows")
   recurringExpenses    ReccuringExpenses[] @relation("RecurringExpenseWallet")
+  recurringTransfersIn ReccuringExpenses[] @relation("RecurringExpenseTransferTarget")
   emergencyEntries     EmergencyFund[]     @relation("EmergencyFundWallet")
   transfersOut         Transfer[]          @relation("TransferFromWallet")
   transfersIn          Transfer[]          @relation("TransferToWallet")

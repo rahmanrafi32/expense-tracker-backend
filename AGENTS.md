@@ -82,6 +82,11 @@ analytics below.
   sinking funds, and then goals. Excess income is unallocated; ordinary
   expenses consume that amount oldest-first so spent cash cannot be allocated
   later by reconciliation.
+  When money arrives, that money pays the sinking-fund shares first and older
+  unallocated money covers the rest, so each arrival is credited with what it
+  paid for (Insights' `forBills`). Goals then get the same amount as before:
+  what arrived, at most the book's unallocated money, taken from the new money
+  first.
 - **Recurring expenses** — Monthly, quarterly, half-yearly, and yearly bills
   with due status, automatic payment posting, and linked sinking funds.
 - **Goals and sinking funds** — Deadline-based targets and planned future
@@ -269,9 +274,8 @@ analytics below.
 - **Income and spending.** `TRANSFER_IN`, `TRANSFER_OUT`, and
   `OPENING_BALANCE` move cash and count in opening, closing, running, and
   cash-flow balances, but are never income, spending, savings, categories, or
-  spending trends. Monthly overviews expose `transferCashIn`,
-  `transferCashOut`, and `walletOpeningCashIn`. A transfer's fee is an
-  ordinary expense.
+  spending trends. Monthly overviews list transfers to and from other books
+  (`movedOut`, `movedIn`). A transfer's fee is an ordinary expense.
 - **Opening balance.** Only a non-main wallet has one: the money already in it
   when it was added, stored as one `OPENING_BALANCE` row at `startsAt`. Change
   it with `PATCH /wallets/:id` (`0` removes the row), never through

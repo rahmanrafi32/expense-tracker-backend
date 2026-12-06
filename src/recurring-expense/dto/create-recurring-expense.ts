@@ -7,9 +7,10 @@ import {
   IsString,
   IsUUID,
   IsOptional,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ExpenseFrequency } from '@prisma/client';
+import { ExpenseFrequency, RecurringKind } from '@prisma/client';
 
 export class CreateRecurringExpenseDto {
   @ApiPropertyOptional({
@@ -48,17 +49,39 @@ export class CreateRecurringExpenseDto {
   @IsEnum(ExpenseFrequency)
   frequency: ExpenseFrequency;
 
-  @ApiProperty({
-    example: '99348009-2d8d-4617-b56a-2871ec12b13d',
-    description: 'Category UUID',
+  @ApiPropertyOptional({
+    enum: RecurringKind,
+    default: RecurringKind.EXPENSE,
+    description:
+      'EXPENSE: a bill paid to someone else. TRANSFER: your own money moved to another of your wallets (for example savings), recorded as a transfer when marked paid.',
   })
+  @IsOptional()
+  @IsEnum(RecurringKind)
+  kind?: RecurringKind;
+
+  @ApiPropertyOptional({
+    example: '99348009-2d8d-4617-b56a-2871ec12b13d',
+    description:
+      'Category UUID. Required for an EXPENSE; a TRANSFER has no category and ignores it.',
+  })
+  @ValidateIf((dto: CreateRecurringExpenseDto) => !isTransfer(dto.kind))
   @IsNotEmpty({
     message: 'Category ID is required',
   })
   @IsUUID('all', {
     message: 'Category ID must be a valid UUID',
   })
-  categoryId: string;
+  categoryId?: string;
+
+  @ApiPropertyOptional({
+    example: '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a',
+    description:
+      'TRANSFER only, and required for it: the wallet the money goes to, in this book or another of your books with the same currency.',
+  })
+  @ValidateIf((dto: CreateRecurringExpenseDto) => isTransfer(dto.kind))
+  @IsNotEmpty({ message: 'Pick the wallet the money goes to' })
+  @IsUUID('all', { message: 'Target wallet ID must be a valid UUID' })
+  transferToWalletId?: string;
 
   @ApiPropertyOptional({
     example: '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a',
@@ -87,4 +110,8 @@ export class CreateRecurringExpenseDto {
   @IsDate()
   @Type(() => Date)
   nextDueDate: Date;
+}
+
+function isTransfer(kind: RecurringKind | undefined): boolean {
+  return kind === RecurringKind.TRANSFER;
 }

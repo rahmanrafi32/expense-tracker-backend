@@ -12,6 +12,13 @@ type TrendMonth = {
   incomeTransactionCount: number;
 };
 
+/** The middle value (the lower one of an even count), or null when there are none. */
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
 @Injectable()
 export class SpendingTrendsService {
   constructor(private prisma: PrismaService) {}
@@ -65,6 +72,8 @@ export class SpendingTrendsService {
       });
     }
 
+    // Each month's biggest income and the day it arrived, to find the usual payday.
+    const biggestIncome = new Map<string, { amount: number; day: number }>();
     for (const tx of transactions) {
       const monthKey = dayjs(tx.date).format('YYYY-MM');
       const existing = monthMap.get(monthKey);
@@ -75,6 +84,8 @@ export class SpendingTrendsService {
       if (tx.type === TransactionType.INCOME) {
         existing.income += amount;
         existing.incomeTransactionCount += 1;
+        if (amount > (biggestIncome.get(monthKey)?.amount ?? 0))
+          biggestIncome.set(monthKey, { amount, day: dayjs(tx.date).date() });
       } else if (
         tx.type === TransactionType.EXPENSE &&
         tx.recurringExpenseId === null
@@ -99,23 +110,25 @@ export class SpendingTrendsService {
       (month) => month.incomeTransactionCount > 0,
     ).length;
     const monthsUsed = groupedMonths.length;
-    const averageMonthly =
-      monthsUsed > 0
-        ? Math.round(
-            (groupedMonths.reduce((sum, m) => sum + m.total, 0) / monthsUsed) *
-              100,
-          ) / 100
-        : 0;
-    const averageMonthlyIncome =
-      monthsUsed > 0
-        ? Math.round(
-            (groupedMonths.reduce((sum, m) => sum + m.income, 0) / monthsUsed) *
-              100,
-          ) / 100
-        : 0;
+    // Averages cover only the months the book was in use (any income or spending), so a book
+    // started last month isn't averaged with two empty months before it.
     const monthsWithActivity = groupedMonths.filter(
       (month) => month.transactionCount > 0 || month.incomeTransactionCount > 0,
     ).length;
+    const averageOver = (amount: (month: TrendMonth) => number) =>
+      monthsWithActivity > 0
+        ? Math.round(
+            (groupedMonths.reduce((sum, month) => sum + amount(month), 0) /
+              monthsWithActivity) *
+              100,
+          ) / 100
+        : 0;
+    const averageMonthly = averageOver((month) => month.total);
+    const averageMonthlyIncome = averageOver((month) => month.income);
+    // Payday: the usual day of the month the biggest income arrives.
+    const typicalIncomeDay = median(
+      [...biggestIncome.values()].map((income) => income.day),
+    );
 
     return {
       averageMonthly,
@@ -124,6 +137,7 @@ export class SpendingTrendsService {
       monthsUsed,
       monthsWithExpense,
       monthsWithIncome,
+      typicalIncomeDay,
       dataAvailability:
         monthsWithActivity >= months
           ? 'FULL'
@@ -132,33 +146,5 @@ export class SpendingTrendsService {
             : 'NONE',
       months: groupedMonths,
     };
-  }
-
-  async getEffectiveDailyBurnRate(
-    userId: string,
-    bookId: string,
-    daysInMonth: number,
-  ): Promise<number> {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { expectedMonthlyExpenses: true, type: true },
-    });
-
-    if (!book) throw new NotFoundException('Book not found');
-
-    if (book.type === 'ESCROW') {
-      return 0;
-    }
-
-    const trend = await this.getSpendingTrend(userId, bookId);
-
-    if (trend.averageMonthly > 0) {
-      return trend.averageMonthly / daysInMonth;
-    }
-
-    return (
-      new Prisma.Decimal(book?.expectedMonthlyExpenses ?? 0).toNumber() /
-      daysInMonth
-    );
   }
 }
