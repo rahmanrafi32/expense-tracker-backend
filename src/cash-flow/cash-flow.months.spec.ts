@@ -40,6 +40,8 @@ function setup(bills: Bill[], dps: unknown[] = []) {
       }),
     },
     transaction: {
+      // No income recorded so far this month.
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
       groupBy: jest
         .fn()
         .mockResolvedValue([

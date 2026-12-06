@@ -147,12 +147,15 @@ export class CashFlowService {
 
   /**
    * Projects the book's balance day by day, from tomorrow to `endDate`. Each day adds:
-   * - **income:** planned income rows, or the average monthly income (the book's monthly income
-   *   when there is no history) on the first day of each month without planned income;
+   * - **income:** planned income rows, or else the average monthly income (the book's monthly
+   *   income when there is no history) on the usual payday (the 1st when it isn't known). This
+   *   month gets only what hasn't arrived yet, and only while payday is still ahead;
    * - **spending:** planned expense rows and the average day-to-day spending, spread over the
    *   days of each month (the book's expected monthly expenses when there is no history);
-   * - **bills:** recurring bills on their due dates, and what sinking funds still need by their
-   *   deadlines;
+   * - **bills:** recurring bills on their due dates (an overdue one, still owed, on the first
+   *   day), and standalone sinking funds' targets on their deadlines. Money saved in a fund
+   *   stays in the balance, so the whole target goes out then. A bill's own fund isn't counted:
+   *   it is the same money as the bill;
    * - **to savings:** recurring transfers to a savings (ESCROW) book, and DPS installments;
    * - **other:** loans, DPS payouts, planned transfers, recurring transfers to other books.
    *
@@ -185,6 +188,7 @@ export class CashFlowService {
       sinkingFunds,
       loans,
       dpsAccounts,
+      incomeSoFar,
     ] = await Promise.all([
       this.spendingTrendsService.getSpendingTrendForBook(bookId),
       this.prisma.transaction.groupBy({
@@ -225,12 +229,13 @@ export class CashFlowService {
       this.prisma.sinkingFund.findMany({
         where: {
           bookId,
+          recurringExpenseId: null,
           deadline: {
             gte: projectionStartDate.toDate(),
             lte: endDate.endOf('day').toDate(),
           },
-          savedAmount: { lt: this.prisma.sinkingFund.fields.targetAmount },
         },
+        select: { targetAmount: true, deadline: true },
       }),
       this.prisma.loan.findMany({
         where: {
@@ -242,6 +247,21 @@ export class CashFlowService {
       this.prisma.dps.findMany({
         where: { bookId, status: 'ACTIVE' },
         include: { installments: true },
+      }),
+      // Ordinary income received so far this month (as the averages count it).
+      this.prisma.transaction.aggregate({
+        where: {
+          bookId,
+          type: TransactionType.INCOME,
+          loanId: null,
+          dpsId: null,
+          emergencyFundId: null,
+          date: {
+            gte: today.startOf('month').toDate(),
+            lte: today.endOf('day').toDate(),
+          },
+        },
+        _sum: { amount: true },
       }),
     ]);
 
@@ -314,18 +334,27 @@ export class CashFlowService {
       spendingTrend.monthsWithIncome > 0
         ? new Prisma.Decimal(spendingTrend.averageMonthlyIncome)
         : new Prisma.Decimal(book.monthlyIncome);
-    let incomeMonth = projectionStartDate.startOf('month');
-    if (incomeMonth.isSame(today, 'month')) {
-      incomeMonth = incomeMonth.add(1, 'month');
-    }
-    while (
-      incomeMonth.isBefore(endDate) ||
-      incomeMonth.isSame(endDate, 'month')
+    const payday = spendingTrend.typicalIncomeDay ?? null;
+    const paydayIn = (month: Dayjs) =>
+      month.date(Math.min(payday ?? 1, month.daysInMonth()));
+    for (
+      let month = today.startOf('month');
+      !month.isAfter(endDate, 'month');
+      month = month.add(1, 'month')
     ) {
-      if (!incomeMonthsWithPlans.has(incomeMonth.format('YYYY-MM'))) {
-        calendar.add(incomeMonth, 'income', incomeProjection);
+      if (incomeMonthsWithPlans.has(month.format('YYYY-MM'))) continue;
+      const day = paydayIn(month);
+      if (!month.isSame(today, 'month')) {
+        calendar.add(day, 'income', incomeProjection);
+        continue;
       }
-      incomeMonth = incomeMonth.add(1, 'month');
+      // This month: once payday has passed its income is in the balance already (or isn't
+      // coming); before it, expect the rest of the usual income on payday.
+      if (payday === null || !day.isAfter(today, 'day')) continue;
+      const stillToCome = incomeProjection.minus(
+        incomeSoFar._sum.amount ?? new Prisma.Decimal(0),
+      );
+      if (stillToCome.gt(0)) calendar.add(day, 'income', stillToCome);
     }
 
     for (const bill of recurringBills) {
@@ -334,8 +363,15 @@ export class CashFlowService {
       let billDueDate = dayjs(bill.nextDueDate).startOf('day');
       const frequencyMonths = EXPENSE_FREQUENCY_MONTHS[bill.frequency];
 
-      while (billDueDate.isBefore(projectionStartDate, 'day')) {
-        billDueDate = billDueDate.add(frequencyMonths, 'month');
+      // Due today or earlier and not paid: still owed, so it goes out on the first day.
+      if (billDueDate.isBefore(projectionStartDate, 'day')) {
+        calendar.add(
+          projectionStartDate,
+          kind,
+          new Prisma.Decimal(bill.amount).negated(),
+        );
+        while (billDueDate.isBefore(projectionStartDate, 'day'))
+          billDueDate = billDueDate.add(frequencyMonths, 'month');
       }
 
       while (
@@ -352,16 +388,11 @@ export class CashFlowService {
     }
 
     for (const fund of sinkingFunds) {
-      const remaining = new Prisma.Decimal(fund.targetAmount).minus(
-        new Prisma.Decimal(fund.savedAmount),
+      calendar.add(
+        dayjs(fund.deadline).startOf('day'),
+        'bills',
+        new Prisma.Decimal(fund.targetAmount).negated(),
       );
-      if (remaining.gt(0)) {
-        calendar.add(
-          dayjs(fund.deadline).startOf('day'),
-          'bills',
-          remaining.negated(),
-        );
-      }
     }
 
     const effectiveMonthlyExpense =
