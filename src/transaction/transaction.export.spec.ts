@@ -6,7 +6,17 @@ import { AllocationService } from '../allocation/allocation.service';
 import { TransactionService } from './transaction.service';
 
 const BOOK_ID = '7b0c5f0e-2f1a-4a8e-9a55-0f3c1d2e4b6a';
-const ROWS = [{ id: 'transaction', amount: new Prisma.Decimal('10.00') }];
+const ROWS = [
+  { id: 'transaction', amount: new Prisma.Decimal('10.00'), walletId: null },
+];
+const WALLETS = [
+  { id: 'main-wallet', isMain: true, name: 'City Bank' },
+  { id: 'bkash', isMain: false, name: 'bKash' },
+];
+/** ROWS as exported: a row without a wallet id is in the main wallet. */
+const EXPORTED = [
+  { ...ROWS[0], wallet: { id: 'main-wallet', name: 'City Bank' } },
+];
 
 type EarlierTotal = {
   type: TransactionType;
@@ -17,16 +27,19 @@ describe('Transaction export', () => {
   function setup({
     book = { id: BOOK_ID },
     earlierTotals = [],
+    rows = ROWS,
   }: {
     book?: { id: string } | null;
     earlierTotals?: EarlierTotal[];
+    rows?: unknown[];
   } = {}) {
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue(book) },
+      bookWallet: { findMany: jest.fn().mockResolvedValue(WALLETS) },
       transaction: {
         findMany: jest
           .fn<Promise<unknown[]>, [Prisma.TransactionFindManyArgs]>()
-          .mockResolvedValue(ROWS),
+          .mockResolvedValue(rows),
         groupBy: jest
           .fn<Promise<EarlierTotal[]>, [Prisma.TransactionGroupByArgs]>()
           .mockResolvedValue(earlierTotals),
@@ -50,7 +63,7 @@ describe('Transaction export', () => {
     const { prisma, service } = setup();
     const result = await service.findAllForExport('user', { bookId: BOOK_ID });
 
-    expect(result).toEqual({ transactions: ROWS, openingBalance: '0.00' });
+    expect(result).toEqual({ transactions: EXPORTED, openingBalance: '0.00' });
     expect(prisma.book.findFirst).toHaveBeenCalledWith({
       where: { id: BOOK_ID, userId: 'user' },
       select: { id: true },
@@ -60,8 +73,49 @@ describe('Transaction export', () => {
     expect(args.where).toEqual({ bookId: BOOK_ID });
     expect(args.take).toBeUndefined();
     expect(args.skip).toBeUndefined();
-    expect(args.select).toMatchObject({ loanId: true });
+    expect(args.select).toMatchObject({ loanId: true, walletId: true });
+    expect(prisma.bookWallet.findMany).toHaveBeenCalledWith({
+      where: { bookId: BOOK_ID },
+      select: { id: true, isMain: true, name: true },
+    });
     expect(prisma.transaction.groupBy).not.toHaveBeenCalled();
+  });
+
+  it("names each row's wallet, and the main wallet for rows without one", async () => {
+    const { service } = setup({
+      rows: [
+        { id: 'in-bkash', walletId: 'bkash' },
+        { id: 'in-main', walletId: 'main-wallet' },
+        { id: 'from-before-wallets', walletId: null },
+      ],
+    });
+    const result = await service.findAllForExport('user', { bookId: BOOK_ID });
+
+    expect(result.transactions).toEqual([
+      {
+        id: 'in-bkash',
+        walletId: 'bkash',
+        wallet: { id: 'bkash', name: 'bKash' },
+      },
+      {
+        id: 'in-main',
+        walletId: 'main-wallet',
+        wallet: { id: 'main-wallet', name: 'City Bank' },
+      },
+      {
+        id: 'from-before-wallets',
+        walletId: null,
+        wallet: { id: 'main-wallet', name: 'City Bank' },
+      },
+    ]);
+  });
+
+  it('leaves the wallet empty in a book that has none yet', async () => {
+    const { prisma, service } = setup();
+    prisma.bookWallet.findMany.mockResolvedValue([]);
+    const result = await service.findAllForExport('user', { bookId: BOOK_ID });
+
+    expect(result.transactions).toEqual([{ ...ROWS[0], wallet: null }]);
   });
 
   it('limits the rows to the range and sums everything before it, loans included', async () => {
@@ -77,7 +131,10 @@ describe('Transaction export', () => {
       to: '2026-01-31T23:59:59.999Z',
     });
 
-    expect(result).toEqual({ transactions: ROWS, openingBalance: '749.75' });
+    expect(result).toEqual({
+      transactions: EXPORTED,
+      openingBalance: '749.75',
+    });
     expect(prisma.transaction.findMany.mock.calls[0][0].where).toEqual({
       bookId: BOOK_ID,
       date: {
