@@ -16,7 +16,11 @@ function toAmount(value: Prisma.Decimal): number {
 }
 
 function movedResponse(moved: MovedBook[]) {
-  return moved.map((book) => ({ ...book, amount: toAmount(book.amount) }));
+  return moved.map((book) => ({
+    ...book,
+    amount: toAmount(book.amount),
+    forBills: toAmount(book.forBills),
+  }));
 }
 
 @Injectable()

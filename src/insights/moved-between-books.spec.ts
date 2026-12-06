@@ -22,6 +22,8 @@ function leg(
   from: keyof typeof books | null,
   to: keyof typeof books | null,
   deletedName: string | null = null,
+  /** What the receiving book shared into its sinking funds. */
+  intoFunds: string[] = [],
 ): TransferLeg {
   return {
     type,
@@ -33,6 +35,17 @@ function leg(
       deletedToBookName: to ? null : deletedName,
       fromBook: from ? books[from] : null,
       toBook: to ? books[to] : null,
+      legs: [
+        {
+          allocationBatch: intoFunds.length
+            ? {
+                allocations: intoFunds.map((amount) => ({
+                  amount: new Prisma.Decimal(amount),
+                })),
+              }
+            : null,
+        },
+      ],
     },
   };
 }
@@ -41,6 +54,28 @@ const amounts = (moved: { bookName: string; amount: Prisma.Decimal }[]) =>
   moved.map((book) => [book.bookName, book.amount.toFixed(2)]);
 
 describe('Money moved between books', () => {
+  it('counts what a savings book shared into its sinking funds as set aside for bills', () => {
+    const moved = groupMovedBetweenBooks(EXPENSE, [
+      // ৳13,200 to UCB tracker: ৳6,600 and ৳4,400 into two insurance funds, ৳2,200 left over.
+      leg('TRANSFER_OUT', '13200', EXPENSE, UCB, null, ['6600', '4400']),
+      // ৳5,000 to BRAC savings, not shared into any fund.
+      leg('TRANSFER_OUT', '5000', EXPENSE, BRAC),
+      // Money back from UCB tracker is never set aside for bills.
+      leg('TRANSFER_IN', '1000', UCB, EXPENSE, null, ['1000']),
+    ]);
+    expect(
+      moved.out.map((book) => [
+        book.bookName,
+        book.amount.toFixed(2),
+        book.forBills.toFixed(2),
+      ]),
+    ).toEqual([
+      ['UCB tracker', '13200.00', '11000.00'],
+      ['BRAC savings', '5000.00', '0.00'],
+    ]);
+    expect(moved.in[0].forBills.toFixed(2)).toBe('0.00');
+  });
+
   it('totals each savings book on its own line, biggest first', () => {
     const moved = groupMovedBetweenBooks(EXPENSE, [
       leg('TRANSFER_OUT', '5000', EXPENSE, BRAC),
@@ -95,6 +130,7 @@ describe('Money moved between books', () => {
         bookName: 'Old savings',
         bookType: null,
         amount: new Prisma.Decimal('700'),
+        forBills: new Prisma.Decimal('0'),
       },
     ]);
   });

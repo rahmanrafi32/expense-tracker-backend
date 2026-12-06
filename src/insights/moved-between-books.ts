@@ -1,4 +1,9 @@
-import { BookType, Prisma, TransactionType } from '@prisma/client';
+import {
+  BookType,
+  Prisma,
+  ReserveAllocationType,
+  TransactionType,
+} from '@prisma/client';
 
 /** Money this book moved to, or received from, one other book in a period. */
 export type MovedBook = {
@@ -8,6 +13,12 @@ export type MovedBook = {
   /** ESCROW is a savings book. Null when that book was deleted. */
   bookType: BookType | null;
   amount: Prisma.Decimal;
+  /**
+   * Of the money sent, how much the other book shared into its sinking funds when it arrived:
+   * money kept there for bills and other planned costs. The rest is saved. Zero for money
+   * received.
+   */
+  forBills: Prisma.Decimal;
 };
 
 /** A transfer leg in this book, with both ends of its transfer. */
@@ -21,6 +32,10 @@ export type TransferLeg = {
     deletedToBookName: string | null;
     fromBook: { name: string; type: BookType } | null;
     toBook: { name: string; type: BookType } | null;
+    /** The receiving leg, with how its book shared the money out (sinking funds only). */
+    legs: {
+      allocationBatch: { allocations: { amount: Prisma.Decimal }[] } | null;
+    }[];
   } | null;
 };
 
@@ -36,14 +51,37 @@ export const TRANSFER_LEG_SELECT = {
       deletedToBookName: true,
       fromBook: { select: { name: true, type: true } },
       toBook: { select: { name: true, type: true } },
+      legs: {
+        where: { type: TransactionType.TRANSFER_IN },
+        select: {
+          allocationBatch: {
+            select: {
+              allocations: {
+                where: { type: ReserveAllocationType.SINKING_FUND },
+                select: { amount: true },
+              },
+            },
+          },
+        },
+      },
     },
   },
 } satisfies Prisma.TransactionSelect;
 
+const ZERO = new Prisma.Decimal(0);
+
+/** How much of a sent transfer its target shared into sinking funds when it arrived. */
+function sharedIntoFunds(transfer: NonNullable<TransferLeg['transfer']>) {
+  return transfer.legs
+    .flatMap((leg) => leg.allocationBatch?.allocations ?? [])
+    .reduce((sum, allocation) => sum.plus(allocation.amount), ZERO);
+}
+
 /**
  * Totals per other book of the money `bookId` sent (`out`) and received (`in`) by transfer,
- * biggest first. A transfer between two wallets of this book moves nothing in or out of it and
- * is left out, as is a fee (an ordinary expense, so spending).
+ * biggest first, with how much of the money sent went into the other book's sinking funds. A
+ * transfer between two wallets of this book moves nothing in or out of it and is left out, as
+ * is a fee (an ordinary expense, so spending).
  */
 export function groupMovedBetweenBooks(
   bookId: string,
@@ -79,7 +117,10 @@ export function groupMovedBetweenBooks(
       bookId: other.bookId,
       bookName,
       bookType: other.book?.type ?? null,
-      amount: (current?.amount ?? new Prisma.Decimal(0)).plus(leg.amount),
+      amount: (current?.amount ?? ZERO).plus(leg.amount),
+      forBills: (current?.forBills ?? ZERO).plus(
+        sent ? sharedIntoFunds(transfer) : ZERO,
+      ),
     });
   }
 

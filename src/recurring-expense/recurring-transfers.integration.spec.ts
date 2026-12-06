@@ -245,6 +245,65 @@ describeWithDatabase('Recurring transfers (database)', () => {
     expect(months.every((month) => month.bills === 0)).toBe(true);
   });
 
+  it('reports how much of the money sent went into the savings book bill funds', async () => {
+    const expense = await newBook(
+      'Salary account',
+      BookType.OPERATING,
+      'City Bank',
+      '50000.00',
+    );
+    const savings = await newBook('Insurance savings', BookType.ESCROW, 'UCB');
+    // The savings book pays a yearly premium, so it keeps a sinking fund for it.
+    const insurance = await prisma.category.create({
+      data: { name: 'Insurance', userId },
+    });
+    await bills.create(userId, {
+      bookId: savings.bookId,
+      name: 'Life insurance',
+      amount: '79200.00',
+      frequency: 'YEARLY',
+      nextDueDate: dayjs().add(6, 'month').hour(12).toDate(),
+      categoryId: insurance.id,
+    });
+    const transfer = await savingsBill(
+      expense.bookId,
+      expense.mainId,
+      savings.mainId,
+    );
+    await bills.markPaid(userId, transfer.id);
+
+    // What the savings book shared into its funds when the ৳13,200 arrived.
+    const intoFunds = await prisma.reserveAllocation.aggregate({
+      where: {
+        type: 'SINKING_FUND',
+        batch: {
+          sourceTransaction: {
+            bookId: savings.bookId,
+            type: TransactionType.TRANSFER_IN,
+          },
+        },
+      },
+      _sum: { amount: true },
+    });
+    const forBills = Number(intoFunds._sum.amount ?? 0);
+    expect(forBills).toBeGreaterThan(0);
+    expect(forBills).toBeLessThanOrEqual(13200);
+
+    const overview = await insights.getMonthlyOverview(userId, {
+      bookId: expense.bookId,
+      ...thisMonth(),
+    });
+    expect(overview.movedOut).toEqual([
+      expect.objectContaining({
+        bookName: 'Insurance savings',
+        amount: 13200,
+        forBills,
+      }),
+    ]);
+    // Still a transfer: no spending in the book it left.
+    expect(overview.totalExpense).toBe(0);
+  });
+
   it('refuses to pay when the target wallet was deleted, and records nothing', async () => {
     const expense = await newBook(
       'Day to day',
