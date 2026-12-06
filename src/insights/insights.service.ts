@@ -4,10 +4,19 @@ import { PrismaService } from '../database/prisma.service';
 import dayjs from 'dayjs';
 import { MonthlyInsightDto, YearlyInsightDto } from './dto/insights.dto';
 import { netOfTypeTotals, typeTotal } from '../utils/transaction-sign';
+import {
+  groupMovedBetweenBooks,
+  MovedBook,
+  TRANSFER_LEG_SELECT,
+} from './moved-between-books';
 
 /** A response amount: rounded to 2 places the way `Math.round(value * 100) / 100` did. */
 function toAmount(value: Prisma.Decimal): number {
   return value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_CEIL).toNumber();
+}
+
+function movedResponse(moved: MovedBook[]) {
+  return moved.map((book) => ({ ...book, amount: toAmount(book.amount) }));
 }
 
 @Injectable()
@@ -36,41 +45,55 @@ export class InsightsService {
     await this.ensureBookOwnership(userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
-    const [totals, openingTotals, loanTotals, dpsTotals] = await Promise.all([
-      this.prisma.transaction.groupBy({
-        by: ['type'],
-        where: {
-          bookId: dto.bookId,
-          loanId: null,
-          dpsId: null,
-          date: { gte: startDate, lt: endDate },
-        },
-        _sum: { amount: true },
-      }),
-      this.prisma.transaction.groupBy({
-        by: ['type'],
-        where: { bookId: dto.bookId, date: { lt: startDate } },
-        _sum: { amount: true },
-      }),
-      this.prisma.transaction.groupBy({
-        by: ['type'],
-        where: {
-          bookId: dto.bookId,
-          loanId: { not: null },
-          date: { gte: startDate, lt: endDate },
-        },
-        _sum: { amount: true },
-      }),
-      this.prisma.transaction.groupBy({
-        by: ['type'],
-        where: {
-          bookId: dto.bookId,
-          dpsId: { not: null },
-          date: { gte: startDate, lt: endDate },
-        },
-        _sum: { amount: true },
-      }),
-    ]);
+    const [totals, openingTotals, loanTotals, dpsTotals, transferLegs] =
+      await Promise.all([
+        this.prisma.transaction.groupBy({
+          by: ['type'],
+          where: {
+            bookId: dto.bookId,
+            loanId: null,
+            dpsId: null,
+            date: { gte: startDate, lt: endDate },
+          },
+          _sum: { amount: true },
+        }),
+        this.prisma.transaction.groupBy({
+          by: ['type'],
+          where: { bookId: dto.bookId, date: { lt: startDate } },
+          _sum: { amount: true },
+        }),
+        this.prisma.transaction.groupBy({
+          by: ['type'],
+          where: {
+            bookId: dto.bookId,
+            loanId: { not: null },
+            date: { gte: startDate, lt: endDate },
+          },
+          _sum: { amount: true },
+        }),
+        this.prisma.transaction.groupBy({
+          by: ['type'],
+          where: {
+            bookId: dto.bookId,
+            dpsId: { not: null },
+            date: { gte: startDate, lt: endDate },
+          },
+          _sum: { amount: true },
+        }),
+        this.prisma.transaction.findMany({
+          where: {
+            bookId: dto.bookId,
+            transferId: { not: null },
+            type: {
+              in: [TransactionType.TRANSFER_IN, TransactionType.TRANSFER_OUT],
+            },
+            date: { gte: startDate, lt: endDate },
+          },
+          select: TRANSFER_LEG_SELECT,
+        }),
+      ]);
+    // Money sent to and received from other books (savings books among them), per book.
+    const moved = groupMovedBetweenBooks(dto.bookId, transferLegs);
 
     const totalIncome = typeTotal(totals, TransactionType.INCOME);
     const totalExpense = typeTotal(totals, TransactionType.EXPENSE);
@@ -116,6 +139,8 @@ export class InsightsService {
       transferCashIn: toAmount(transferCashIn),
       transferCashOut: toAmount(transferCashOut),
       walletOpeningCashIn: toAmount(walletOpeningCashIn),
+      movedOut: movedResponse(moved.out),
+      movedIn: movedResponse(moved.in),
       netSavings: toAmount(netSavings),
       savingsRate: toAmount(savingsRate),
       openingBalance: toAmount(openingBalance),

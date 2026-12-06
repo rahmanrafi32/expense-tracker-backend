@@ -30,7 +30,7 @@ describe('Insights with transfers and opening balances', () => {
       .mockResolvedValueOnce([]);
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
-      transaction: { groupBy },
+      transaction: { groupBy, findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new InsightsService(prisma as unknown as PrismaService);
     const result = await service.getMonthlyOverview('user', {
@@ -64,7 +64,7 @@ describe('Insights with transfers and opening balances', () => {
       .mockResolvedValue([]);
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
-      transaction: { groupBy },
+      transaction: { groupBy, findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new InsightsService(prisma as unknown as PrismaService);
     const result = await service.getMonthlyOverview('user', {
