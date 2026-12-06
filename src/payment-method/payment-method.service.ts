@@ -77,17 +77,6 @@ export class PaymentMethodService {
     });
   }
 
-  async getUserSpecificPaymentMethods(userId: string) {
-    return this.prisma.paymentMethod.findMany({
-      where: {
-        userId: userId,
-        isDefault: false,
-        isSystem: false,
-      },
-      orderBy: { name: 'asc' },
-    });
-  }
-
   async getDefaultPaymentMethods() {
     return this.prisma.paymentMethod.findMany({
       where: {

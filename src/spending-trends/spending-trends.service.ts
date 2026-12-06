@@ -147,32 +147,4 @@ export class SpendingTrendsService {
       months: groupedMonths,
     };
   }
-
-  async getEffectiveDailyBurnRate(
-    userId: string,
-    bookId: string,
-    daysInMonth: number,
-  ): Promise<number> {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { expectedMonthlyExpenses: true, type: true },
-    });
-
-    if (!book) throw new NotFoundException('Book not found');
-
-    if (book.type === 'ESCROW') {
-      return 0;
-    }
-
-    const trend = await this.getSpendingTrend(userId, bookId);
-
-    if (trend.averageMonthly > 0) {
-      return trend.averageMonthly / daysInMonth;
-    }
-
-    return (
-      new Prisma.Decimal(book?.expectedMonthlyExpenses ?? 0).toNumber() /
-      daysInMonth
-    );
-  }
 }

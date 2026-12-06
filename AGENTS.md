@@ -269,9 +269,8 @@ analytics below.
 - **Income and spending.** `TRANSFER_IN`, `TRANSFER_OUT`, and
   `OPENING_BALANCE` move cash and count in opening, closing, running, and
   cash-flow balances, but are never income, spending, savings, categories, or
-  spending trends. Monthly overviews expose `transferCashIn`,
-  `transferCashOut`, and `walletOpeningCashIn`. A transfer's fee is an
-  ordinary expense.
+  spending trends. Monthly overviews list transfers to and from other books
+  (`movedOut`, `movedIn`). A transfer's fee is an ordinary expense.
 - **Opening balance.** Only a non-main wallet has one: the money already in it
   when it was added, stored as one `OPENING_BALANCE` row at `startsAt`. Change
   it with `PATCH /wallets/:id` (`0` removes the row), never through

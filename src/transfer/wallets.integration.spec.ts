@@ -311,7 +311,7 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
     expect(overview).toMatchObject({
       totalIncome: 0,
       totalExpense: 0,
-      walletOpeningCashIn: 500,
+      // The opening balance is in the balance, not income.
       closingBalance: 500,
     });
     expect(
@@ -437,8 +437,6 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
         totalIncome: 0,
         // Only the fee of the transfer inside the book is spending.
         totalExpense: 10,
-        transferCashIn: 1000,
-        transferCashOut: 1400,
         // The income came last month, before this month's transfers.
         openingBalance: 5000,
         closingBalance: 4590,

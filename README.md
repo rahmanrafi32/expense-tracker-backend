@@ -250,7 +250,6 @@ Without `walletId`, a transfer inside one book is listed once, as its outgoing l
 | --- | --- | --- |
 | `GET` | `/categories` | Get system, default, and user categories |
 | `GET` | `/categories?isIncome=true` | Filter available categories by income flag |
-| `GET` | `/categories/user-specific` | Get current user's categories |
 | `GET` | `/categories/default` | Get shared default categories |
 | `GET` | `/categories/system` | Get read-only system categories |
 | `GET` | `/categories/system-expenses` | Get expense/sinking-fund categories |
@@ -265,7 +264,6 @@ Body: `{ "name": "Subscriptions" }`. Names are limited to 50 characters. System/
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/payment-methods` | Get system, default, and user methods |
-| `GET` | `/payment-methods/user-specific` | Get custom user methods |
 | `POST` | `/payment-methods` | Create a custom method |
 | `PUT` | `/payment-methods/:id` | Rename a custom method |
 | `DELETE` | `/payment-methods/:id` | Delete a custom method |
@@ -530,13 +528,11 @@ and sends reminder emails through Resend using `CRON_SECRET` for authorization.
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/insights/monthly-dashboard?bookId=<bookId>&month=<month>&year=<year>` | Combined monthly dashboard |
-| `GET` | `/insights/monthly-overview?bookId=<bookId>&month=<month>&year=<year>` | Income, expenses, savings, savings rate, and carryover-aware cash availability |
-| `GET` | `/insights/category-breakdown?bookId=<bookId>&month=<month>&year=<year>` | Top expense categories |
 | `GET` | `/insights/yearly-trend?bookId=<bookId>&year=<year>` | Monthly income, expenses, and net |
 
 The monthly dashboard combines overview, category breakdown, fixed-vs-variable expenses, payment-method distribution, and the top five expense transactions. `month` must be between `1` and `12`.
 
-Transfers and wallet opening balances are not income or spending: they are left out of income, expenses, savings, categories, and the yearly trend. They do move cash, so the monthly overview counts them in its opening and closing balances and reports them as `transferCashIn`, `transferCashOut`, and `walletOpeningCashIn`. The cash-flow timeline counts them too.
+Transfers and wallet opening balances are not income or spending: they are left out of income, expenses, savings, categories, and the yearly trend. They do move cash, so the monthly overview counts them in its opening, available and closing balances, and lists money moved to and from other books per book (`movedOut`, `movedIn`, with `forBills` for what a savings book shared into its sinking funds). The cash-flow timeline counts them too.
 
 Insights routes require the access-token cookie and validate book ownership.
 

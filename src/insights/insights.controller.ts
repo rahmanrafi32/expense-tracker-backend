@@ -53,28 +53,6 @@ export class InsightsController {
     };
   }
 
-  @Get('monthly-overview')
-  @UsePipes(new ValidationPipe({ transform: true }))
-  @ApiOperation({
-    summary:
-      'Get monthly income, spending, and carryover-aware cash availability',
-  })
-  async getMonthlyOverview(
-    @Req() req: AuthenticatedRequest,
-    @Query() dto: MonthlyInsightDto,
-  ) {
-    return this.insightsService.getMonthlyOverview(req.user.userId, dto);
-  }
-
-  @Get('category-breakdown')
-  @UsePipes(new ValidationPipe({ transform: true }))
-  async getCategoryBreakdown(
-    @Req() req: AuthenticatedRequest,
-    @Query() dto: MonthlyInsightDto,
-  ) {
-    return this.insightsService.getCategoryBreakdown(req.user.userId, dto);
-  }
-
   @Get('yearly-trend')
   @UsePipes(new ValidationPipe({ transform: true }))
   async getYearlyTrend(
