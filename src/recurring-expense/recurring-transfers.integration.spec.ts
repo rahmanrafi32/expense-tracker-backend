@@ -71,7 +71,8 @@ describeWithDatabase('Recurring transfers (database)', () => {
       name: 'To UCB',
       amount: '13200.00',
       frequency: 'MONTHLY',
-      nextDueDate: dayjs().add(1, 'day').toDate(),
+      // The 5th of next month, so what follows doesn't depend on today's date.
+      nextDueDate: dayjs().add(1, 'month').date(5).hour(12).toDate(),
       kind: RecurringKind.TRANSFER,
       walletId,
       transferToWalletId: toWalletId,
@@ -231,15 +232,17 @@ describeWithDatabase('Recurring transfers (database)', () => {
       ],
     });
 
-    // The forecast counts the next payments as money to savings, every month.
+    // Paid a month early, the next payment is due on the 5th in two months' time; the forecast
+    // counts each payment from then on as money to savings.
     const months = await cashFlow.getMonths(userId, {
       bookId: expense.bookId,
       months: 3,
     });
-    expect(months.map((month) => month.toSavings)).toEqual([
-      13200, 13200, 13200,
+    const fullMonths = months.filter((month) => !month.partial);
+    expect(fullMonths.map((month) => month.toSavings)).toEqual([
+      0, 13200, 13200,
     ]);
-    expect(months.map((month) => month.bills)).toEqual([0, 0, 0]);
+    expect(months.every((month) => month.bills === 0)).toBe(true);
   });
 
   it('refuses to pay when the target wallet was deleted, and records nothing', async () => {

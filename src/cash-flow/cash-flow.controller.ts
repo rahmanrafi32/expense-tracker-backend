@@ -24,7 +24,7 @@ export class CashFlowController {
   @Get('monthly')
   @ApiOperation({
     summary:
-      'Projected income, spending, bills, savings and end balance for each of the next months of a book',
+      'Projected income, spending, bills, savings and end balance for the rest of this month and each of the next months of a book',
   })
   getMonths(
     @Req() req: AuthenticatedRequest,

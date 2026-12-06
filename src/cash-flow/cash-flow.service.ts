@@ -75,30 +75,32 @@ export class CashFlowService {
   }
 
   /**
-   * The next `months` calendar months (after this one), each with what is expected to come in
-   * and go out, by kind, and the balance at its end. Built from the same projection as the
-   * timeline, so the two agree.
+   * The rest of this month (`partial`, from tomorrow), then the next `months` calendar months,
+   * each with what is expected to come in and go out, by kind, the balance at its end, its
+   * lowest balance, and the first day the balance is below zero. Built from the same projection
+   * as the timeline, so the two agree.
    */
   async getMonths(
     userId: string,
     dto: GetCashFlowMonthsDto,
   ): Promise<CashFlowMonthDto[]> {
     const months = dto.months ?? 3;
-    const firstMonth = dayjs().startOf('month').add(1, 'month');
-    const lastDay = firstMonth
-      .add(months - 1, 'month')
+    const thisMonth = dayjs().startOf('month');
+    const lastDay = thisMonth
+      .add(months, 'month')
       .endOf('month')
       .startOf('day');
     const projection = await this.project(userId, dto.bookId, lastDay);
 
+    // The projection starts tomorrow: the current month is its rest (none on its last day).
     const result: CashFlowMonthDto[] = [];
-    let openingBalance = projection.startBalance;
     let current:
       | {
           month: Dayjs;
           openingBalance: Prisma.Decimal;
           flows: Flows;
           lowest: Prisma.Decimal;
+          shortfallDate: Dayjs | null;
           closing: Prisma.Decimal;
         }
       | undefined;
@@ -115,22 +117,20 @@ export class CashFlowService {
         other: toAmount(current.flows.other),
         endBalance: toAmount(current.closing),
         lowestBalance: toAmount(current.lowest),
+        shortfallDate: current.shortfallDate?.format('YYYY-MM-DD') ?? null,
+        partial: current.month.isSame(thisMonth, 'month'),
       });
     };
 
     for (const day of projection.days) {
-      if (day.date.isBefore(firstMonth, 'day')) {
-        openingBalance = day.balance;
-        continue;
-      }
       if (!current || !day.date.isSame(current.month, 'month')) {
         finish();
-        const opening = current?.closing ?? openingBalance;
         current = {
           month: day.date.startOf('month'),
-          openingBalance: opening,
+          openingBalance: current?.closing ?? projection.startBalance,
           flows: emptyFlows(),
           lowest: day.balance,
+          shortfallDate: null,
           closing: day.balance,
         };
       }
@@ -138,6 +138,8 @@ export class CashFlowService {
         current.flows[kind] = current.flows[kind].plus(day.flows[kind]);
       current.closing = day.balance;
       if (day.balance.lt(current.lowest)) current.lowest = day.balance;
+      if (!current.shortfallDate && day.balance.isNegative())
+        current.shortfallDate = day.date;
     }
     finish();
     return result;

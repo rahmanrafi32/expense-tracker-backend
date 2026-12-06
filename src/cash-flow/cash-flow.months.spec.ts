@@ -2,6 +2,7 @@ import { BookType, Prisma, RecurringKind } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { SpendingTrendsService } from '../spending-trends/spending-trends.service';
 import { CashFlowService } from './cash-flow.service';
+import { CashFlowMonthDto } from './dto/cash-flow-query.dto';
 
 const decimal = (value: string) => new Prisma.Decimal(value);
 
@@ -68,6 +69,13 @@ function setup(bills: Bill[], dps: unknown[] = []) {
   );
 }
 
+/** The projected month `month` (YYYY-MM). */
+const monthOf = (months: CashFlowMonthDto[], month: string) => {
+  const found = months.find((item) => item.month === month);
+  if (!found) throw new Error(`${month} is not in the projection`);
+  return found;
+};
+
 describe('Cash flow by month', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -75,7 +83,7 @@ describe('Cash flow by month', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('projects the next three calendar months with money sent to savings', async () => {
+  it('projects the rest of this month, then three calendar months with money sent to savings', async () => {
     const service = setup([
       savingsTo(ucbTracker),
       {
@@ -88,12 +96,15 @@ describe('Cash flow by month', () => {
     ]);
     const months = await service.getMonths('user', { bookId: 'expense' });
 
-    expect(months.map((month) => month.month)).toEqual([
-      '2027-01',
-      '2027-02',
-      '2027-03',
+    expect(months.map((month) => [month.month, month.partial])).toEqual([
+      ['2026-12', true],
+      ['2027-01', false],
+      ['2027-02', false],
+      ['2027-03', false],
     ]);
-    for (const month of months) {
+    // December starts from today's balance and holds the ৳3,000 bill due on the 10th.
+    expect(months[0]).toMatchObject({ openingBalance: 50000, bills: 3000 });
+    for (const month of months.slice(1)) {
       expect(month).toMatchObject({
         income: 90000,
         spending: 31000,
@@ -104,8 +115,9 @@ describe('Cash flow by month', () => {
       // Each month adds 90,000 − 31,000 − 3,000 − 13,200 = 42,800.
       expect(month.endBalance).toBeCloseTo(month.openingBalance + 42800, 2);
     }
-    expect(months[1].openingBalance).toBe(months[0].endBalance);
-    expect(months[2].openingBalance).toBe(months[1].endBalance);
+    for (let index = 1; index < months.length; index += 1)
+      expect(months[index].openingBalance).toBe(months[index - 1].endBalance);
+    expect(months.every((month) => month.shortfallDate === null)).toBe(true);
   });
 
   it('ends each month at the balance the daily timeline shows for that day', async () => {
@@ -117,19 +129,20 @@ describe('Cash flow by month', () => {
     const balanceOn = (date: string) =>
       timeline.find((day) => day.date === date)?.balance;
 
-    expect(months[0].openingBalance).toBe(balanceOn('2026-12-31'));
-    expect(months[0].endBalance).toBe(balanceOn('2027-01-31'));
-    expect(months[1].endBalance).toBe(balanceOn('2027-02-28'));
+    expect(months[0].openingBalance).toBe(balanceOn('2026-12-06'));
+    expect(months[0].endBalance).toBe(balanceOn('2026-12-31'));
+    expect(months[1].endBalance).toBe(balanceOn('2027-01-31'));
+    expect(months[2].endBalance).toBe(balanceOn('2027-02-28'));
   });
 
   it('counts a transfer to an ordinary book as other, not savings', async () => {
     const service = setup([
       savingsTo({ bookId: 'trip', book: { type: BookType.OPERATING } }),
     ]);
-    const [january] = await service.getMonths('user', {
-      bookId: 'expense',
-      months: 1,
-    });
+    const january = monthOf(
+      await service.getMonths('user', { bookId: 'expense', months: 1 }),
+      '2027-01',
+    );
     expect(january).toMatchObject({ toSavings: 0, other: -13200 });
   });
 
@@ -138,15 +151,11 @@ describe('Cash flow by month', () => {
       savingsTo({ bookId: 'expense', book: { type: BookType.OPERATING } }),
     ]);
     const without = setup([]);
-    const [january] = await withTopUp.getMonths('user', {
-      bookId: 'expense',
-      months: 1,
-    });
-    const [plain] = await without.getMonths('user', {
-      bookId: 'expense',
-      months: 1,
-    });
-    expect(january).toEqual(plain);
+    const [withMonths, withoutMonths] = await Promise.all([
+      withTopUp.getMonths('user', { bookId: 'expense', months: 1 }),
+      without.getMonths('user', { bookId: 'expense', months: 1 }),
+    ]);
+    expect(withMonths).toEqual(withoutMonths);
   });
 
   it('shows a yearly bill only in the month it is due', async () => {
@@ -160,13 +169,35 @@ describe('Cash flow by month', () => {
       },
     ]);
     const months = await service.getMonths('user', { bookId: 'expense' });
-    expect(months.map((month) => month.bills)).toEqual([0, 79200, 0]);
+    expect(months.map((month) => month.bills)).toEqual([0, 0, 79200, 0]);
     // February: 90,000 in, 31,000 day-to-day and the 79,200 premium out.
-    expect(months[1].endBalance).toBeCloseTo(
-      months[1].openingBalance + 90000 - 31000 - 79200,
+    const february = monthOf(months, '2027-02');
+    expect(february.endBalance).toBeCloseTo(
+      february.openingBalance + 90000 - 31000 - 79200,
       2,
     );
-    expect(months[1].lowestBalance).toBeLessThanOrEqual(months[1].endBalance);
+    expect(february.lowestBalance).toBeLessThanOrEqual(february.endBalance);
+  });
+
+  it('names the first day the balance goes below zero', async () => {
+    const service = setup([
+      {
+        kind: RecurringKind.EXPENSE,
+        transferToWallet: null,
+        amount: decimal('400000'),
+        frequency: 'YEARLY',
+        nextDueDate: new Date('2027-02-15T06:00:00Z'),
+      },
+    ]);
+    const months = await service.getMonths('user', { bookId: 'expense' });
+    expect(months.map((month) => month.shortfallDate)).toEqual([
+      null,
+      null,
+      '2027-02-15',
+      // Still below zero, from its first day.
+      '2027-03-01',
+    ]);
+    expect(monthOf(months, '2027-02').lowestBalance).toBeLessThan(0);
   });
 
   it('counts DPS installments as savings', async () => {
@@ -190,10 +221,10 @@ describe('Cash flow by month', () => {
         },
       ],
     );
-    const [january] = await service.getMonths('user', {
-      bookId: 'expense',
-      months: 1,
-    });
+    const january = monthOf(
+      await service.getMonths('user', { bookId: 'expense', months: 1 }),
+      '2027-01',
+    );
     expect(january.toSavings).toBe(5000);
   });
 });

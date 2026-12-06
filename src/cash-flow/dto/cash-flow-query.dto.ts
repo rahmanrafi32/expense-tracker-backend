@@ -35,7 +35,8 @@ export class GetCashFlowMonthsDto {
 
   @ApiProperty({
     example: 3,
-    description: 'How many calendar months to project, starting next month',
+    description:
+      'How many full calendar months to project after the rest of this month',
     required: false,
     default: 3,
   })
@@ -66,4 +67,8 @@ export class CashFlowMonthDto {
   endBalance: number;
   /** The lowest balance on any day of the month. */
   lowestBalance: number;
+  /** YYYY-MM-DD of the first day the balance is below zero, or null when it never is. */
+  shortfallDate: string | null;
+  /** True for the current month, which is projected from tomorrow only. */
+  partial: boolean;
 }
