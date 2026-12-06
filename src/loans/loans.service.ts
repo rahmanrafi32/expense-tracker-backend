@@ -17,6 +17,7 @@ import {
   LoanStatus,
   UpdateLoanDto,
 } from './dto/loan.dto';
+import { assertOwnsBook } from '../book/book-access';
 
 type LoanWithRepayments = Loan & { repayments: LoanRepayment[] };
 
@@ -79,21 +80,6 @@ export class LoansService {
     return { date, postedAt: date, dateOnly: true };
   }
 
-  private async book(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    bookId: string,
-    lock = false,
-  ) {
-    if (lock)
-      await tx.$queryRaw(
-        Prisma.sql`SELECT "id" FROM "Book" WHERE "id" = ${bookId} AND "userId" = ${userId} FOR NO KEY UPDATE`,
-      );
-    const book = await tx.book.findFirst({ where: { id: bookId, userId } });
-    if (!book) throw new NotFoundException('Book not found');
-    return book;
-  }
-
   private async loan(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -105,7 +91,7 @@ export class LoansService {
       select: { bookId: true },
     });
     if (!found) throw new NotFoundException('Loan not found');
-    await this.book(tx, userId, found.bookId, lock);
+    await assertOwnsBook(tx, userId, found.bookId, { lock });
     const loan = await tx.loan.findFirst({
       where: { id, book: { userId } },
       include: { repayments: { orderBy: [{ date: 'desc' }, { id: 'desc' }] } },
@@ -169,7 +155,7 @@ export class LoansService {
     if (principal.lte(0))
       throw new BadRequestException('Amount must be greater than zero');
     return this.prisma.$transaction(async (tx) => {
-      await this.book(tx, userId, dto.bookId, true);
+      await assertOwnsBook(tx, userId, dto.bookId, { lock: true });
       const loan = await tx.loan.create({
         data: {
           bookId: dto.bookId,
@@ -198,7 +184,7 @@ export class LoansService {
   }
 
   async findAll(userId: string, dto: LoanQueryDto) {
-    await this.book(this.prisma, userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const loans = await this.prisma.loan.findMany({
       where: {
         bookId: dto.bookId,
@@ -224,7 +210,7 @@ export class LoansService {
   }
 
   async summary(userId: string, bookId: string) {
-    await this.book(this.prisma, userId, bookId);
+    await assertOwnsBook(this.prisma, userId, bookId);
     const loans = await this.prisma.loan.findMany({
       where: { bookId },
       include: { repayments: true },

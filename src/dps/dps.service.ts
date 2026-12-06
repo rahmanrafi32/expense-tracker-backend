@@ -24,6 +24,7 @@ import {
   postingTime,
   serializeDps,
 } from './dps-progress';
+import { assertOwnsBook } from '../book/book-access';
 
 const decimalOrNull = (value: string | null | undefined) =>
   value === undefined
@@ -71,21 +72,6 @@ export class DpsService {
     return amount;
   }
 
-  private async book(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    bookId: string,
-    lock = false,
-  ) {
-    if (lock)
-      await tx.$queryRaw(
-        Prisma.sql`SELECT "id" FROM "Book" WHERE "id" = ${bookId} AND "userId" = ${userId} FOR NO KEY UPDATE`,
-      );
-    const book = await tx.book.findFirst({ where: { id: bookId, userId } });
-    if (!book) throw new NotFoundException('Book not found');
-    return book;
-  }
-
   /** Loads a DPS the user owns; with `lock`, takes the book lock first and re-reads it. */
   private async dps(
     tx: Prisma.TransactionClient,
@@ -98,7 +84,7 @@ export class DpsService {
       select: { bookId: true },
     });
     if (!found) throw new NotFoundException('DPS not found');
-    await this.book(tx, userId, found.bookId, lock);
+    await assertOwnsBook(tx, userId, found.bookId, { lock });
     const dps = await tx.dps.findFirst({
       where: { id, book: { userId } },
       include: { installments: true },
@@ -142,7 +128,7 @@ export class DpsService {
     const maturityAmount = decimalOrNull(dto.maturityAmount);
     this.checkMaturity(maturityAmount);
     return this.prisma.$transaction(async (tx) => {
-      await this.book(tx, userId, dto.bookId, true);
+      await assertOwnsBook(tx, userId, dto.bookId, { lock: true });
       const dps = await tx.dps.create({
         data: {
           bookId: dto.bookId,
@@ -162,7 +148,7 @@ export class DpsService {
   }
 
   async findAll(userId: string, dto: DpsQueryDto) {
-    await this.book(this.prisma, userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const list = await this.prisma.dps.findMany({
       where: { bookId: dto.bookId, status: dto.status },
       include: { installments: true },
@@ -177,7 +163,7 @@ export class DpsService {
   }
 
   async summary(userId: string, bookId: string) {
-    await this.book(this.prisma, userId, bookId);
+    await assertOwnsBook(this.prisma, userId, bookId);
     const list = await this.prisma.dps.findMany({
       where: { bookId },
       include: { installments: true },

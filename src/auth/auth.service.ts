@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { StringValue } from 'ms';
 import { PrismaService } from '../database/prisma.service';
 import { compare, genSalt, hash } from 'bcrypt';
 import { CreateUserDto } from '../user/dto/create-user.dto';
@@ -28,6 +28,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly mailService: EmailNotificationService,
+    private readonly config: ConfigService,
   ) {}
 
   async validateUser(
@@ -82,9 +83,7 @@ export class AuthService {
       const payload = {
         sub: user.id,
       };
-      const accessToken = this.jwtService.sign(payload, {
-        expiresIn: (process.env.JWT_EXPIRATION_TIME || '15m') as StringValue,
-      });
+      const accessToken = this.jwtService.sign(payload);
       const refreshToken = await this.generateRefreshToken(user.id);
       return new CommonResponse<AuthTokens>(
         true,
@@ -145,7 +144,7 @@ export class AuthService {
     const { plainToken, tokenHash } = TokenUtil.generateRefreshToken();
 
     const expirationDays = Number(
-      process.env.JWT_REFRESH_TOKEN_EXPIRATION ?? 7,
+      this.config.get<string>('JWT_REFRESH_TOKEN_EXPIRATION') ?? 7,
     );
 
     const expiresAt = dayjs().add(expirationDays, 'day').toDate();
@@ -205,7 +204,7 @@ export class AuthService {
         const { plainToken: newRefreshToken, tokenHash: newTokenHash } =
           TokenUtil.generateRefreshToken();
         const expirationDays = Number(
-          process.env.JWT_REFRESH_TOKEN_EXPIRATION ?? 7,
+          this.config.get<string>('JWT_REFRESH_TOKEN_EXPIRATION') ?? 7,
         );
         const expiresAt = dayjs().add(expirationDays, 'day').toDate();
 
@@ -246,9 +245,7 @@ export class AuthService {
         sub: rotation.userId,
       };
 
-      const accessToken = this.jwtService.sign(payload, {
-        expiresIn: (process.env.JWT_EXPIRATION_TIME || '15m') as StringValue,
-      });
+      const accessToken = this.jwtService.sign(payload);
 
       return new CommonResponse<AuthTokens>(
         true,
@@ -346,7 +343,8 @@ export class AuthService {
       },
     });
 
-    const frontendUrl = process.env.APP_URL || 'http://localhost:5173';
+    const frontendUrl =
+      this.config.get<string>('APP_URL') || 'http://localhost:5173';
     const resetLink = `${frontendUrl}/reset-password?token=${rawToken}`;
 
     await this.mailService.sendPasswordResetEmail(user.email, resetLink);

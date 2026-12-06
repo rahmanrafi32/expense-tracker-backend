@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 import { PrismaService } from '../database/prisma.service';
 import { CreateAllocationDto } from './dto/create-allocation.dto';
 import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense-frequency.constants';
+import { assertOwnsBook } from '../book/book-access';
 
 /** The built-in category of automatic emergency repayments. */
 const EMERGENCY_REPAYMENT_CATEGORY_ID = '21810011-c156-4f60-a772-768abd6e7566';
@@ -127,19 +128,7 @@ export class AllocationService {
   }
 
   async create(userId: string, dto: CreateAllocationDto) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: dto.bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException('Book not found');
-    }
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
 
     const amount = new Prisma.Decimal(dto.amount);
 
@@ -801,19 +790,7 @@ export class AllocationService {
   }
 
   async findAllByBook(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     return this.prisma.allocationBatch.findMany({
       where: {

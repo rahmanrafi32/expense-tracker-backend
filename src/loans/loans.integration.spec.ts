@@ -27,7 +27,7 @@ describeWithDatabase('Loan PostgreSQL accounting and concurrency', () => {
     prisma = database.prisma;
     service = new LoansService(
       prisma,
-      new BalanceService(prisma),
+      new BalanceService(),
       new AllocationService(prisma),
     );
     const user = await prisma.user.create({

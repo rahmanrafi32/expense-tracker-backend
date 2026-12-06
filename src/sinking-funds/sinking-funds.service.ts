@@ -14,6 +14,7 @@ import { CreateSinkingFundDto } from './dto/create-sinking-fund.dto';
 import { UpdateSinkingFundDto } from './dto/update-sinking-fund.dto';
 import { CreateSinkingFundDepositDto } from './dto/create-sinking-fund-deposit.dto';
 import { EXPENSE_FREQUENCY_MONTHS } from '../recurring-expense/constants/expense-frequency.constants';
+import { assertOwnsBook } from '../book/book-access';
 
 dayjs.extend(isSameOrAfter);
 
@@ -44,18 +45,12 @@ export class SinkingFundService {
   }
 
   private async insert(userId: string, dto: CreateSinkingFundDto) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: dto.bookId, userId },
-    });
-
-    if (!book) {
-      throw new NotFoundException('Book not found');
-    }
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
 
     const category = await this.prisma.category.findFirst({
       where: {
         id: dto.categoryId,
-        OR: [{ userId: book.userId }, { isDefault: true, userId: null }],
+        OR: [{ userId }, { isDefault: true, userId: null }],
       },
     });
 
@@ -87,19 +82,7 @@ export class SinkingFundService {
   }
 
   async findAllByBook(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const funds = await this.prisma.sinkingFund.findMany({
       where: { bookId },

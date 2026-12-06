@@ -1,15 +1,13 @@
 import { Module } from '@nestjs/common';
 import { RecurringExpenseService } from './recurring-expense.service';
 import { RecurringExpenseController } from './recurring-expense.controller';
-import { PrismaService } from '../database/prisma.service';
-import { BalanceService } from '../balance/balance.service';
+import { BalanceModule } from '../balance/balance.module';
 import { AllocationModule } from '../allocation/allocation.module';
 import { TransferModule } from '../transfer/transfer.module';
 
 @Module({
-  imports: [AllocationModule, TransferModule],
+  imports: [BalanceModule, AllocationModule, TransferModule],
   controllers: [RecurringExpenseController],
-  providers: [RecurringExpenseService, PrismaService, BalanceService],
-  exports: [RecurringExpenseService],
+  providers: [RecurringExpenseService],
 })
 export class RecurringExpenseModule {}

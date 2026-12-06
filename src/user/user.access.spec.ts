@@ -4,14 +4,10 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 
-import type { AuthenticatedRequest } from '../common';
 import { PrismaService } from '../database/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
-
-const requestFor = (userId: string) =>
-  ({ user: { userId } }) as AuthenticatedRequest;
 
 describe('UserController access', () => {
   const userService = {
@@ -30,9 +26,9 @@ describe('UserController access', () => {
   });
 
   it('reads, updates, and deletes only the user in the token', () => {
-    void controller.findMe(requestFor('me'));
-    void controller.updateMe(requestFor('me'), { firstName: 'X' });
-    void controller.removeMe(requestFor('me'));
+    void controller.findMe('me');
+    void controller.updateMe('me', { firstName: 'X' });
+    void controller.removeMe('me');
 
     expect(userService.findOne).toHaveBeenCalledWith('me');
     expect(userService.update).toHaveBeenCalledWith('me', { firstName: 'X' });

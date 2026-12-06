@@ -23,6 +23,7 @@ import { type TransactionUpdateData } from './types/transaction-update-data.type
 import { AllocationService } from '../allocation/allocation.service';
 import dayjs from 'dayjs';
 import { MONEY_IN_TYPES, netOfTypeTotals } from '../utils/transaction-sign';
+import { assertOwnsBook } from '../book/book-access';
 
 /** The fields of a transfer's fee row that can be edited through `/transactions`. */
 const FEE_EDITABLE_FIELDS = new Set<string>(['categoryId', 'remark']);
@@ -249,14 +250,7 @@ export class TransactionService {
       throw new BadRequestException('`from` must not be after `to`');
     }
 
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { id: true },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     // Each row names its wallet; a row without a wallet id is in the main wallet.
     const wallets = await this.prisma.bookWallet.findMany({
@@ -337,14 +331,7 @@ export class TransactionService {
     paymentMethodId?: string,
     walletId?: string,
   ) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { id: true },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const wallets = await this.prisma.bookWallet.findMany({
       where: { bookId },

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma, TransactionType } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import dayjs from 'dayjs';
@@ -9,6 +9,7 @@ import {
   MovedBook,
   TRANSFER_LEG_SELECT,
 } from './moved-between-books';
+import { assertOwnsBook } from '../book/book-access';
 
 /** A response amount: rounded to 2 places the way `Math.round(value * 100) / 100` did. */
 function toAmount(value: Prisma.Decimal): number {
@@ -36,17 +37,8 @@ export class InsightsService {
     return { startDate, endDate };
   }
 
-  private async ensureBookOwnership(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { id: true },
-    });
-
-    if (!book) throw new NotFoundException(`Book ${bookId} not found`);
-  }
-
   async getMonthlyOverview(userId: string, dto: MonthlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
     const [totals, openingTotals, loanTotals, dpsTotals, transferLegs] =
@@ -152,7 +144,7 @@ export class InsightsService {
   }
 
   async getCategoryBreakdown(userId: string, dto: MonthlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
     const groupedExpenses = await this.prisma.transaction.groupBy({
@@ -206,7 +198,7 @@ export class InsightsService {
   }
 
   async getYearlyTrend(userId: string, dto: YearlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const startDate = dayjs(`${dto.year}-01-01`).startOf('year').toDate();
     const endDate = dayjs(`${dto.year}-01-01`)
       .add(1, 'year')
@@ -254,7 +246,7 @@ export class InsightsService {
   }
 
   async getFixedVsVariable(userId: string, dto: MonthlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
     const transactions = await this.prisma.transaction.findMany({
@@ -286,7 +278,7 @@ export class InsightsService {
   }
 
   async getPaymentMethodBreakdown(userId: string, dto: MonthlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
     const groupedExpenses = await this.prisma.transaction.groupBy({
@@ -332,7 +324,7 @@ export class InsightsService {
   }
 
   async getTopTransactions(userId: string, dto: MonthlyInsightDto) {
-    await this.ensureBookOwnership(userId, dto.bookId);
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
     return this.prisma.transaction.findMany({

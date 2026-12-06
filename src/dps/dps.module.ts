@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { AllocationModule } from '../allocation/allocation.module';
-import { BalanceService } from '../balance/balance.service';
+import { BalanceModule } from '../balance/balance.module';
 import { DpsController } from './dps.controller';
 import { DpsService } from './dps.service';
 
 @Module({
-  imports: [AllocationModule],
+  imports: [BalanceModule, AllocationModule],
   controllers: [DpsController],
-  providers: [DpsService, BalanceService],
+  providers: [DpsService],
 })
 export class DpsModule {}

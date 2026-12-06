@@ -13,6 +13,7 @@ import {
   EmergencyEntryType,
 } from './dto/create-emergency-fund.dto';
 import dayjs from 'dayjs';
+import { assertOwnsBook } from '../book/book-access';
 
 @Injectable()
 export class EmergencyService {
@@ -158,19 +159,7 @@ export class EmergencyService {
     cursor?: string,
     limit = 20,
   ) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const safeLimit = Math.min(Math.max(limit, 1), 100);
 
@@ -223,19 +212,7 @@ export class EmergencyService {
   }
 
   async getSummary(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: {
-        id: bookId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Book ${bookId} not found`);
-    }
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const totals = await this.prisma.emergencyFund.groupBy({
       by: ['type'],

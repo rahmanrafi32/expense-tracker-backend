@@ -1,29 +1,18 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Param,
-  Query,
-  UseGuards,
-  Req,
-} from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
 import {
   ApiTags,
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiResponse,
 } from '@nestjs/swagger';
-import { AuthGuard } from '@nestjs/passport';
 
 import { AllocationService } from './allocation.service';
 import { CreateAllocationDto } from './dto/create-allocation.dto';
-import { type AuthenticatedRequest } from '../common';
+import { CurrentUserId } from '../common';
 
 @Controller('allocations')
 @ApiTags('Allocations')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class AllocationController {
   constructor(private readonly allocationService: AllocationService) {}
 
@@ -33,8 +22,8 @@ export class AllocationController {
     status: 201,
     description: 'Money allocated successfully',
   })
-  create(@Req() req: AuthenticatedRequest, @Body() dto: CreateAllocationDto) {
-    return this.allocationService.create(req.user.userId, dto);
+  create(@CurrentUserId() userId: string, @Body() dto: CreateAllocationDto) {
+    return this.allocationService.create(userId, dto);
   }
 
   @Get()
@@ -45,8 +34,8 @@ export class AllocationController {
     status: 200,
     description: 'List of allocation batches',
   })
-  findAll(@Req() req: AuthenticatedRequest, @Query('bookId') bookId: string) {
-    return this.allocationService.findAllByBook(req.user.userId, bookId);
+  findAll(@CurrentUserId() userId: string, @Query('bookId') bookId: string) {
+    return this.allocationService.findAllByBook(userId, bookId);
   }
 
   @Get(':id')
@@ -57,7 +46,7 @@ export class AllocationController {
     status: 200,
     description: 'Allocation details',
   })
-  findOne(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.allocationService.findOne(req.user.userId, id);
+  findOne(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.allocationService.findOne(userId, id);
   }
 }

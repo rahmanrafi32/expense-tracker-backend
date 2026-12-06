@@ -1,13 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../database/prisma.service';
 import { Prisma } from '@prisma/client';
 import dayjs from 'dayjs';
 import { isMoneyIn } from '../utils/transaction-sign';
 
 @Injectable()
 export class BalanceService {
-  constructor(private readonly prisma: PrismaService) {}
-
   async updateBookBalance(
     tx: Prisma.TransactionClient,
     bookId: string,

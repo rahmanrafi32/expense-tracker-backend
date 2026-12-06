@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -22,11 +23,12 @@ export class EmailNotificationService {
   private readonly fromEmail: string;
   private readonly projectLogo: Buffer;
 
-  constructor() {
-    this.resend = new Resend(process.env.RESEND_API_KEY);
+  constructor(config: ConfigService) {
+    this.resend = new Resend(config.get<string>('RESEND_API_KEY'));
 
     this.fromEmail =
-      process.env.MAIL_FROM || 'HisabWise <no-reply@minhazurrahman.me>';
+      config.get<string>('MAIL_FROM') ||
+      'HisabWise <no-reply@minhazurrahman.me>';
 
     this.projectLogo = readFileSync(
       join(__dirname, '..', 'assets', 'project-logo.png'),

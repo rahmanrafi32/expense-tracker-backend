@@ -1,14 +1,11 @@
 import { Module } from '@nestjs/common';
-
-import { EmailNotificationModule } from '../email-notification/email-notification.module';
+import { NotificationModule } from '../notification/notification.module';
 import { CronController } from './cron.controller';
 import { CronGuard } from './cron.guard';
-import { NotificationService } from '../notification/notification.service';
-import { DatabaseModule } from '../database/database.module';
 
 @Module({
-  imports: [DatabaseModule, EmailNotificationModule],
+  imports: [NotificationModule],
   controllers: [CronController],
-  providers: [CronGuard, NotificationService],
+  providers: [CronGuard],
 })
 export class CronModule {}

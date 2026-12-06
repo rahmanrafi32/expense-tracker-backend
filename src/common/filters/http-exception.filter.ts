@@ -17,7 +17,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
 
-    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let status: number = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let details: unknown = undefined;
 
@@ -43,10 +43,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // Anything else is unexpected: its message and stack can reveal queries,
     // paths, and library internals, so they are only logged, never sent.
 
-    this.logger.error(
-      `Status ${status} Error: ${message}`,
-      exception instanceof Error ? exception.stack : undefined,
-    );
+    // Server faults get the stack; client errors (bad input, no session) are
+    // expected traffic and would otherwise flood the error log.
+    if (status >= 500) {
+      this.logger.error(
+        `Status ${status} Error: ${message}`,
+        exception instanceof Error ? exception.stack : undefined,
+      );
+    } else {
+      this.logger.warn(`Status ${status}: ${message}`);
+    }
 
     const payload = new CommonResponse(false, status, message, details);
 

@@ -24,6 +24,7 @@ import { placeRow } from '../wallet/wallet-guard';
 import { localCalendarDay } from '../utils/date';
 import { TransferService } from '../transfer/transfer.service';
 import { checkTransferTarget } from './recurring-transfer-target';
+import { assertOwnsBook } from '../book/book-access';
 
 /** The wallet a recurring transfer goes to, as the list shows it. */
 const TRANSFER_TARGET_SELECT = {
@@ -62,11 +63,7 @@ export class RecurringExpenseService {
   }
 
   private async insert(userId: string, dto: CreateRecurringExpenseDto) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: dto.bookId, userId },
-      select: { id: true },
-    });
-    if (!book) throw new NotFoundException('Book not found');
+    await assertOwnsBook(this.prisma, userId, dto.bookId);
 
     const decimalAmount = new Prisma.Decimal(dto.amount);
 
@@ -222,11 +219,7 @@ export class RecurringExpenseService {
   }
 
   async findAllByBook(userId: string, bookId: string) {
-    const book = await this.prisma.book.findFirst({
-      where: { id: bookId, userId },
-      select: { id: true },
-    });
-    if (!book) throw new NotFoundException(`Book ${bookId} not found`);
+    await assertOwnsBook(this.prisma, userId, bookId);
 
     const bills = await this.prisma.reccuringExpenses.findMany({
       where: { bookId },

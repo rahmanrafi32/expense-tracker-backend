@@ -1,5 +1,6 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 
+import { ConfigService } from '@nestjs/config';
 import { CronGuard } from './cron.guard';
 
 const contextWith = (authorization?: string) =>
@@ -10,7 +11,7 @@ const contextWith = (authorization?: string) =>
   }) as unknown as ExecutionContext;
 
 describe('CronGuard', () => {
-  const guard = new CronGuard();
+  const guard = new CronGuard(new ConfigService());
   const original = process.env.CRON_SECRET;
 
   beforeEach(() => {

@@ -7,26 +7,22 @@ import {
   Patch,
   Delete,
   Query,
-  UseGuards,
-  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
-  ApiBearerAuth,
+  ApiCookieAuth,
   ApiOperation,
   ApiResponse,
 } from '@nestjs/swagger';
-import { AuthGuard } from '@nestjs/passport';
-import { type AuthenticatedRequest } from '../common';
 
 import { RecurringExpenseService } from './recurring-expense.service';
 import { CreateRecurringExpenseDto } from './dto/create-recurring-expense';
 import { UpdateRecurringExpenseDto } from './dto/update-recurring-expense';
+import { CurrentUserId } from '../common';
 
 @Controller('recurring-expense')
 @ApiTags('Recurring Expense')
-@ApiBearerAuth('jwt')
-@UseGuards(AuthGuard('jwt'))
+@ApiCookieAuth()
 export class RecurringExpenseController {
   constructor(
     private readonly recurringExpenseService: RecurringExpenseService,
@@ -39,10 +35,10 @@ export class RecurringExpenseController {
     description: 'Recurring expense created',
   })
   create(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Body() dto: CreateRecurringExpenseDto,
   ) {
-    return this.recurringExpenseService.create(req.user.userId, dto);
+    return this.recurringExpenseService.create(userId, dto);
   }
 
   @Get()
@@ -54,8 +50,8 @@ export class RecurringExpenseController {
     description:
       'List of recurring expenses with monthly equivalent and days until due',
   })
-  findAll(@Req() req: AuthenticatedRequest, @Query('bookId') bookId: string) {
-    return this.recurringExpenseService.findAllByBook(req.user.userId, bookId);
+  findAll(@CurrentUserId() userId: string, @Query('bookId') bookId: string) {
+    return this.recurringExpenseService.findAllByBook(userId, bookId);
   }
 
   @Get('summary')
@@ -67,19 +63,16 @@ export class RecurringExpenseController {
     description:
       'Monthly total, due this month, next payment, and shortfall information',
   })
-  getSummary(
-    @Req() req: AuthenticatedRequest,
-    @Query('bookId') bookId: string,
-  ) {
-    return this.recurringExpenseService.getSummary(req.user.userId, bookId);
+  getSummary(@CurrentUserId() userId: string, @Query('bookId') bookId: string) {
+    return this.recurringExpenseService.getSummary(userId, bookId);
   }
 
   @Get(':id')
   @ApiOperation({
     summary: 'Get a recurring expense by id',
   })
-  findOne(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.recurringExpenseService.findOne(req.user.userId, id);
+  findOne(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.recurringExpenseService.findOne(userId, id);
   }
 
   @Patch(':id')
@@ -87,26 +80,26 @@ export class RecurringExpenseController {
     summary: 'Update a recurring expense',
   })
   update(
-    @Req() req: AuthenticatedRequest,
+    @CurrentUserId() userId: string,
     @Param('id') id: string,
     @Body() dto: UpdateRecurringExpenseDto,
   ) {
-    return this.recurringExpenseService.update(req.user.userId, id, dto);
+    return this.recurringExpenseService.update(userId, id, dto);
   }
 
   @Patch(':id/mark-paid')
   @ApiOperation({
     summary: 'Mark recurring expense as paid and advance next due date',
   })
-  markPaid(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.recurringExpenseService.markPaid(req.user.userId, id);
+  markPaid(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.recurringExpenseService.markPaid(userId, id);
   }
 
   @Delete(':id')
   @ApiOperation({
     summary: 'Delete a recurring expense',
   })
-  remove(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
-    return this.recurringExpenseService.remove(req.user.userId, id);
+  remove(@CurrentUserId() userId: string, @Param('id') id: string) {
+    return this.recurringExpenseService.remove(userId, id);
   }
 }
