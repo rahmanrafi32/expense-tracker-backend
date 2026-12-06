@@ -28,6 +28,7 @@ describeWithDatabase('Recurring transfers (database)', () => {
   let books: BookService;
   let wallets: WalletService;
   let bills: RecurringExpenseService;
+  let transfers: TransferService;
   let insights: InsightsService;
   let cashFlow: CashFlowService;
   let userId: string;
@@ -93,12 +94,8 @@ describeWithDatabase('Recurring transfers (database)', () => {
     const allocation = new AllocationService(prisma);
     books = new BookService(prisma, balance);
     wallets = new WalletService(prisma, balance);
-    bills = new RecurringExpenseService(
-      prisma,
-      balance,
-      allocation,
-      new TransferService(prisma, balance, allocation),
-    );
+    transfers = new TransferService(prisma, balance, allocation);
+    bills = new RecurringExpenseService(prisma, balance, allocation, transfers);
     insights = new InsightsService(prisma);
     cashFlow = new CashFlowService(prisma, new SpendingTrendsService(prisma));
     await seedSystemRows(prisma);
@@ -302,6 +299,112 @@ describeWithDatabase('Recurring transfers (database)', () => {
     ]);
     // Still a transfer: no spending in the book it left.
     expect(overview.totalExpense).toBe(0);
+  });
+
+  describe('when money is left over from earlier months', () => {
+    /** ৳13,200 sent on the 10th of the month `offset` months from now. */
+    const sendOn = (
+      from: { bookId: string; mainId: string },
+      to: { bookId: string; mainId: string },
+      offset: number,
+    ) =>
+      transfers.create(userId, {
+        fromBookId: from.bookId,
+        fromWalletId: from.mainId,
+        toBookId: to.bookId,
+        toWalletId: to.mainId,
+        amount: '13200.00',
+        date: dayjs().add(offset, 'month').date(10).hour(12).toISOString(),
+      });
+    const monthOf = (offset: number) => {
+      const month = dayjs().add(offset, 'month');
+      return { month: month.month() + 1, year: month.year() };
+    };
+
+    /** A savings book that sets aside ৳6,600 + ৳4,000 a month for two insurances. */
+    const insuredSavings = async (name: string) => {
+      const savings = await newBook(name, BookType.ESCROW, 'UCB');
+      const insurance = await prisma.category.create({
+        data: { name: `Insurance ${randomUUID()}`, userId },
+      });
+      for (const [bill, amount, frequency, months] of [
+        ['Life insurance', '79200.00', 'YEARLY', 9],
+        ['Health insurance', '24000.00', 'HALF_YEARLY', 6],
+      ] as const)
+        await bills.create(userId, {
+          bookId: savings.bookId,
+          name: bill,
+          amount,
+          frequency,
+          nextDueDate: dayjs().add(months, 'month').hour(12).toDate(),
+          categoryId: insurance.id,
+        });
+      return savings;
+    };
+
+    it('credits each month with the bill money its own transfer paid', async () => {
+      const salary = await newBook(
+        'Monthly salary',
+        BookType.OPERATING,
+        'City Bank',
+        '100000.00',
+      );
+      const savings = await insuredSavings('UCB insurance');
+      for (const offset of [1, 2, 3]) await sendOn(salary, savings, offset);
+
+      // Each month ৳10,600 of the ৳13,200 goes to the funds and ৳2,600 stays as savings. The
+      // leftover from earlier months is not used while the new money covers the funds.
+      for (const offset of [1, 2, 3]) {
+        const { movedOut } = await insights.getMonthlyOverview(userId, {
+          bookId: salary.bookId,
+          ...monthOf(offset),
+        });
+        expect(movedOut).toEqual([
+          expect.objectContaining({ amount: 13200, forBills: 10600 }),
+        ]);
+      }
+      const funds = await prisma.sinkingFund.aggregate({
+        where: { bookId: savings.bookId },
+        _sum: { savedAmount: true },
+      });
+      expect(funds._sum.savedAmount?.toFixed(2)).toBe('31800.00');
+      expect(await unallocated(savings.bookId)).toBe('7800.00');
+    });
+
+    it('gives a goal the same amount as before, using the leftover after the new money', async () => {
+      const salary = await newBook(
+        'Paycheque',
+        BookType.OPERATING,
+        'City Bank',
+        '100000.00',
+      );
+      const savings = await insuredSavings('Family savings');
+      await sendOn(salary, savings, 1); // ৳2,600 left over
+      const goal = await prisma.goal.create({
+        data: {
+          bookId: savings.bookId,
+          name: 'New laptop',
+          targetAmount: '20000.00',
+          deadline: dayjs().add(12, 'month').toDate(),
+        },
+      });
+      await sendOn(salary, savings, 2);
+
+      // The funds take ৳10,600 of the new ৳13,200; the goal gets the other ৳2,600 and last
+      // month's ৳2,600, as much as when the leftover paid the funds first.
+      const saved = await prisma.goal.findUniqueOrThrow({
+        where: { id: goal.id },
+      });
+      expect(saved.savedAmount.toFixed(2)).toBe('5200.00');
+      expect(await unallocated(savings.bookId)).toBe('0.00');
+      const { movedOut } = await insights.getMonthlyOverview(userId, {
+        bookId: salary.bookId,
+        ...monthOf(2),
+      });
+      expect(movedOut).toEqual([
+        expect.objectContaining({ amount: 13200, forBills: 10600 }),
+      ]);
+    });
   });
 
   it('refuses to pay when the target wallet was deleted, and records nothing', async () => {

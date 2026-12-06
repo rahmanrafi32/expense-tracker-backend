@@ -82,6 +82,11 @@ analytics below.
   sinking funds, and then goals. Excess income is unallocated; ordinary
   expenses consume that amount oldest-first so spent cash cannot be allocated
   later by reconciliation.
+  When money arrives, that money pays the sinking-fund shares first and older
+  unallocated money covers the rest, so each arrival is credited with what it
+  paid for (Insights' `forBills`). Goals then get the same amount as before:
+  what arrived, at most the book's unallocated money, taken from the new money
+  first.
 - **Recurring expenses** — Monthly, quarterly, half-yearly, and yearly bills
   with due status, automatic payment posting, and linked sinking funds.
 - **Goals and sinking funds** — Deadline-based targets and planned future
