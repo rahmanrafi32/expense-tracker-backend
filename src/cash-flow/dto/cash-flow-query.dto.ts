@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsUUID, Min, Max } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, IsUUID, Min, Max } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -26,4 +26,44 @@ export class CashFlowDayDto {
   date: string;
   balance: number;
   isShortfall: boolean;
+}
+
+export class GetCashFlowMonthsDto {
+  @ApiProperty({ example: '00000000-0000-4000-8000-000000000000' })
+  @IsUUID()
+  bookId: string;
+
+  @ApiProperty({
+    example: 3,
+    description: 'How many calendar months to project, starting next month',
+    required: false,
+    default: 3,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  months?: number;
+}
+
+/** One projected month. Money going out (spending, bills, to savings) is a positive amount. */
+export class CashFlowMonthDto {
+  /** YYYY-MM. */
+  month: string;
+  /** The balance at the start of the month. */
+  openingBalance: number;
+  /** Planned income, or the average monthly income. */
+  income: number;
+  /** Planned expenses and the average day-to-day spending. */
+  spending: number;
+  /** Recurring bills due, and what sinking funds still need by their deadlines. */
+  bills: number;
+  /** Recurring transfers to savings (ESCROW) books, and DPS installments. */
+  toSavings: number;
+  /** Everything else, signed (positive comes in): loans, DPS payouts, other transfers. */
+  other: number;
+  endBalance: number;
+  /** The lowest balance on any day of the month. */
+  lowestBalance: number;
 }
