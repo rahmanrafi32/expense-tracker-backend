@@ -137,7 +137,6 @@ export class SpendingTrendsService {
       monthsUsed,
       monthsWithExpense,
       monthsWithIncome,
-      monthsWithActivity,
       typicalIncomeDay,
       dataAvailability:
         monthsWithActivity >= months

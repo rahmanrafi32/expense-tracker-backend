@@ -65,10 +65,6 @@ export class CashFlowMonthDto {
   /** Everything else, signed (positive comes in): loans, DPS payouts, other transfers. */
   other: number;
   endBalance: number;
-  /** The lowest balance on any day of the month. */
-  lowestBalance: number;
-  /** YYYY-MM-DD of the first day the balance is below zero, or null when it never is. */
-  shortfallDate: string | null;
   /** True for the current month, which is projected from tomorrow only. */
   partial: boolean;
 }

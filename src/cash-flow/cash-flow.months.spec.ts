@@ -119,7 +119,6 @@ describe('Cash flow by month', () => {
     }
     for (let index = 1; index < months.length; index += 1)
       expect(months[index].openingBalance).toBe(months[index - 1].endBalance);
-    expect(months.every((month) => month.shortfallDate === null)).toBe(true);
   });
 
   it('ends each month at the balance the daily timeline shows for that day', async () => {
@@ -178,28 +177,6 @@ describe('Cash flow by month', () => {
       february.openingBalance + 90000 - 31000 - 79200,
       2,
     );
-    expect(february.lowestBalance).toBeLessThanOrEqual(february.endBalance);
-  });
-
-  it('names the first day the balance goes below zero', async () => {
-    const service = setup([
-      {
-        kind: RecurringKind.EXPENSE,
-        transferToWallet: null,
-        amount: decimal('400000'),
-        frequency: 'YEARLY',
-        nextDueDate: new Date('2027-02-15T06:00:00Z'),
-      },
-    ]);
-    const months = await service.getMonths('user', { bookId: 'expense' });
-    expect(months.map((month) => month.shortfallDate)).toEqual([
-      null,
-      null,
-      '2027-02-15',
-      // Still below zero, from its first day.
-      '2027-03-01',
-    ]);
-    expect(monthOf(months, '2027-02').lowestBalance).toBeLessThan(0);
   });
 
   it('counts DPS installments as savings', async () => {

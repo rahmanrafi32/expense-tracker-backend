@@ -76,9 +76,8 @@ export class CashFlowService {
 
   /**
    * The rest of this month (`partial`, from tomorrow), then the next `months` calendar months,
-   * each with what is expected to come in and go out, by kind, the balance at its end, its
-   * lowest balance, and the first day the balance is below zero. Built from the same projection
-   * as the timeline, so the two agree.
+   * each with what is expected to come in and go out, by kind, and the balance at its end.
+   * Built from the same projection as the timeline, so the two agree.
    */
   async getMonths(
     userId: string,
@@ -99,8 +98,6 @@ export class CashFlowService {
           month: Dayjs;
           openingBalance: Prisma.Decimal;
           flows: Flows;
-          lowest: Prisma.Decimal;
-          shortfallDate: Dayjs | null;
           closing: Prisma.Decimal;
         }
       | undefined;
@@ -116,8 +113,6 @@ export class CashFlowService {
         toSavings: outgoing(current.flows.toSavings),
         other: toAmount(current.flows.other),
         endBalance: toAmount(current.closing),
-        lowestBalance: toAmount(current.lowest),
-        shortfallDate: current.shortfallDate?.format('YYYY-MM-DD') ?? null,
         partial: current.month.isSame(thisMonth, 'month'),
       });
     };
@@ -129,17 +124,12 @@ export class CashFlowService {
           month: day.date.startOf('month'),
           openingBalance: current?.closing ?? projection.startBalance,
           flows: emptyFlows(),
-          lowest: day.balance,
-          shortfallDate: null,
           closing: day.balance,
         };
       }
       for (const kind of Object.keys(day.flows) as FlowKind[])
         current.flows[kind] = current.flows[kind].plus(day.flows[kind]);
       current.closing = day.balance;
-      if (day.balance.lt(current.lowest)) current.lowest = day.balance;
-      if (!current.shortfallDate && day.balance.isNegative())
-        current.shortfallDate = day.date;
     }
     finish();
     return result;
