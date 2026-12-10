@@ -77,7 +77,7 @@ describeWithDatabase('Money recorded by wallet id (B26–B28)', () => {
     wallets = new WalletService(prisma, balance);
     transactions = new TransactionService(prisma, balance, allocation);
     transfers = new TransferService(prisma, balance, allocation);
-    emergency = new EmergencyService(prisma, balance);
+    emergency = new EmergencyService(prisma, balance, transfers);
     loans = new LoansService(prisma, balance, allocation);
     bills = new RecurringExpenseService(prisma, balance, allocation, transfers);
     await seedSystemRows(prisma);

@@ -3,8 +3,10 @@ model EmergencyFund {
   bookId String
   book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
 
-  categoryId String
-  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  /// Null for an entry that moved money to or from another book (a transfer): its category is
+  /// the one the money is finally spent on, there.
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
   paymentMethodId String?
   paymentMethod   PaymentMethod? @relation("EmergencyFundPaymentMethod", fields: [paymentMethodId], references: [id], onDelete: Restrict)

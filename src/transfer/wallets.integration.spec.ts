@@ -59,14 +59,15 @@ describeWithDatabase('Wallets and transfers on PostgreSQL', () => {
   function build(db: PrismaService) {
     const balance = new BalanceService();
     const allocation = new AllocationService(db);
+    const transfers = new TransferService(db, balance, allocation);
     return {
       balance,
       wallets: new WalletService(db, balance),
       transactions: new TransactionService(db, balance, allocation),
-      transfers: new TransferService(db, balance, allocation),
+      transfers,
       loans: new LoansService(db, balance, allocation),
       dps: new DpsService(db, balance, allocation),
-      emergency: new EmergencyService(db, balance),
+      emergency: new EmergencyService(db, balance, transfers),
       insights: new InsightsService(db),
       cashFlow: new CashFlowService(db, new SpendingTrendsService(db)),
       methods: new PaymentMethodService(db),

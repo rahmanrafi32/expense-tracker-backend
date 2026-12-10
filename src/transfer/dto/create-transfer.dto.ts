@@ -10,7 +10,8 @@ import {
 } from 'class-validator';
 import { TIMESTAMP } from '../../common/posted-at';
 
-const MONEY = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/;
+/** A non-negative amount with up to two decimals, as a string. */
+export const MONEY = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/;
 
 export class CreateTransferDto {
   @ApiPropertyOptional({

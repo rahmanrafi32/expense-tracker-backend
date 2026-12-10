@@ -22,6 +22,7 @@ const stored = {
   toBook: { name: 'UCB tracker' },
   fromPaymentMethod: { name: 'City Bank' },
   toPaymentMethod: { name: 'UCB' },
+  legs: [],
 };
 
 function setup(found: unknown) {
@@ -56,10 +57,50 @@ describe('GET /transfers/:id', () => {
       date: stored.date,
       remark: 'Insurance',
       createdAt: stored.createdAt,
+      emergency: null,
     });
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'transfer', userId: 'user' } }),
     );
+  });
+
+  it('names the emergency entry the transfer recorded', async () => {
+    const entry = {
+      id: 'entry',
+      type: 'WITHDRAWAL',
+      amount: new Prisma.Decimal('10000'),
+    };
+    const { service } = setup({
+      ...stored,
+      legs: [
+        { emergencyFund: entry, allocationBatch: null },
+        { emergencyFund: null, allocationBatch: { allocations: [] } },
+      ],
+    });
+    await expect(service.findOne('user', 'transfer')).resolves.toMatchObject({
+      emergency: { id: 'entry', type: 'WITHDRAWAL', amount: '10000.00' },
+    });
+  });
+
+  it('names the repayment its arrival made', async () => {
+    const entry = {
+      id: 'entry',
+      type: 'REPAYMENT',
+      amount: new Prisma.Decimal('4000'),
+    };
+    const { service } = setup({
+      ...stored,
+      legs: [
+        { emergencyFund: null, allocationBatch: null },
+        {
+          emergencyFund: null,
+          allocationBatch: { allocations: [{ emergencyFund: entry }] },
+        },
+      ],
+    });
+    await expect(service.findOne('user', 'transfer')).resolves.toMatchObject({
+      emergency: { id: 'entry', type: 'REPAYMENT', amount: '4000.00' },
+    });
   });
 
   it('keeps the name of a deleted book', async () => {
