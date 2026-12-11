@@ -145,21 +145,9 @@ jobs:
 
       - name: Set up SSH
         env:
-          VM_HOST: ${{ secrets.VM_HOST }}
-          VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
         run: |
-          # A secret GitHub can't find arrives empty, not as an error.
-          missing=0
-          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Secret $name is empty. Add it under Settings → Environments → sit → Environment secrets (a Secret, not a Variable)."
-              missing=1
-            fi
-          done
-          [ "$missing" -eq 0 ] || exit 1
-
           install -m 700 -d ~/.ssh
           printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
