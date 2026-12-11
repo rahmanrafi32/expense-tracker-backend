@@ -92,7 +92,9 @@ analytics below.
 - **Goals and sinking funds** — Deadline-based targets and planned future
   expenses with deposits, progress metrics, and automatic allocation.
 - **Emergency funds** — Withdrawals, repayments, outstanding summaries, and
-  linked transactions.
+  linked transactions. An entry is `CASH` (an `EXPENSE`/`INCOME` row with a
+  category) or `TRANSFER` (money moved to or from a wallet in another book;
+  see "Wallet and transfer rules").
 - **Loans** — Money lent or borrowed, named counterparties, partial repayments,
   expected payoff dates, due/overdue flags, summaries, and cash-flow forecasts.
   Loan principal changes cash balances but is excluded from ordinary income,
@@ -326,6 +328,22 @@ analytics below.
   emergency repayment it makes is recorded on the target wallet, without an
   extra income row. Deposits made by an allocation are linked to it
   (`reserveAllocationId`) so `undoAllocation` can reverse them.
+- **Emergency transfers.** `POST /emergency` with `kind: 'TRANSFER'` records
+  a withdrawal (`walletId` → `transferToWalletId`) or repayment
+  (`transferFromWalletId` → `walletId`) as an ordinary transfer to or from a
+  wallet in **another** book, with no category and no income or expense row
+  (`TransferService.createInTx`). A withdrawal is owed as soon as the money
+  moves: its entry is linked to the outgoing leg (`emergencyFundId`), and the
+  amount doesn't use the savings book's unallocated money (`emergencyWithdrawal`;
+  a fee still does). A repayment is at most what's owed; the incoming leg's
+  allocation writes it, as for any transfer into an `ESCROW` book. Deleting the
+  entry deletes its whole transfer, and deleting the transfer deletes the
+  entry (`removeInTx`). Entries and transfer details say which they are
+  (`kind`, `transfer`; `emergency`). The apps record only transfer entries;
+  cash entries stay accepted for older app versions. Deleting a cash entry's
+  expense or income row through `DELETE /transactions/:id` deletes the entry
+  too (the relation only clears the link), so the fund never counts money that
+  no longer moved.
 - **Editing and deleting.** Transfer legs and opening rows can't be changed or
   deleted through `/transactions/:id`. On a fee row only `categoryId` and
   `remark` can change; it goes with its transfer. `DELETE /transfers/:id`

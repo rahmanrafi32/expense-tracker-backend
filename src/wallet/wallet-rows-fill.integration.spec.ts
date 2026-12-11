@@ -121,7 +121,7 @@ describeWithDatabase('Filling wallet ids into existing rows (B23)', () => {
     wallets = new WalletService(prisma, balance);
     transactions = new TransactionService(prisma, balance, allocation);
     transfers = new TransferService(prisma, balance, allocation);
-    emergency = new EmergencyService(prisma, balance);
+    emergency = new EmergencyService(prisma, balance, transfers);
     await seedSystemRows(prisma);
     userId = (
       await prisma.user.create({

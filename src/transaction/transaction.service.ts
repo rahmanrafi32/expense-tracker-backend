@@ -714,6 +714,14 @@ export class TransactionService {
       const deletedTransaction = await tx.transaction.delete({
         where: { id },
       });
+      // An emergency withdrawal's expense, or a repayment's income, is that entry's money: the
+      // entry goes with it, or the fund would still count money that never moved. (The
+      // relation only clears the link, so it is deleted here.)
+      if (transaction.emergencyFundId) {
+        await tx.emergencyFund.deleteMany({
+          where: { id: transaction.emergencyFundId },
+        });
+      }
       await this.balanceService.updateBookBalance(tx, transaction.bookId);
       return deletedTransaction;
     });

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { BalanceService } from '../balance/balance.service';
 import { PrismaService } from '../database/prisma.service';
+import { TransferService } from '../transfer/transfer.service';
 import { EmergencyEntryType } from './dto/create-emergency-fund.dto';
 import { EmergencyService } from './emergency-funds.service';
 
@@ -25,6 +26,7 @@ describe('Emergency entries and wallets', () => {
     const service = new EmergencyService(
       prisma as unknown as PrismaService,
       { updateBookBalance: jest.fn() } as unknown as BalanceService,
+      {} as TransferService,
     );
     return { tx, service };
   }

@@ -168,6 +168,7 @@ function setup({
     toPaymentMethod: { name: 'bKash' },
     fromWallet: { name: 'City Bank' },
     toWallet: { name: 'bKash' },
+    legs: [],
   };
   const prisma = {
     $transaction: jest.fn(
