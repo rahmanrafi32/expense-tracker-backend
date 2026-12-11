@@ -1,0 +1,28 @@
+# Installed to /etc/systemd/system/expense-api.service by scripts/release.sh,
+# which fills in the VM user, the app folder and the node path. Edit it in the
+# repository, not on the VM: the next deploy replaces it.
+[Unit]
+Description=Expense Tracker API (SIT)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__ROOT__/current
+# Loaded before node starts: some values (APP_TIMEZONE in src/utils/date.ts) are
+# read when a file is first imported, before Nest's ConfigModule reads .env.
+EnvironmentFile=__ROOT__/.env
+# The SIT VM is small: cap the V8 heap and the whole service's memory.
+ExecStart=__NODE__ --max-old-space-size=256 dist/main.js
+MemoryMax=400M
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
