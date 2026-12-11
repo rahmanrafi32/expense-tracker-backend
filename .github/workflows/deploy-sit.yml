@@ -132,7 +132,8 @@ jobs:
     if: needs.check.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: sit
+    # Holds the SIT VM's secrets for now; production itself runs on Vercel.
+    environment: production
     # One deploy at a time, whichever branch it comes from.
     concurrency:
       group: sit-deploy
