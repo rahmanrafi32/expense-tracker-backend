@@ -44,6 +44,9 @@ jobs:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/expense_ci
       TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/expense_ci
       CHECKPOINT_DISABLE: '1'
+      # Some date math (sinking-fund months in allocation.service.ts) uses the
+      # machine's time zone, and the tests are written for Dhaka. Runners are UTC.
+      TZ: Asia/Dhaka
 
     outputs:
       deploy: ${{ steps.target.outputs.deploy }}
@@ -53,7 +56,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26 # the SIT VM's Node major: test and build on what runs there
           cache: yarn
 
       - name: Install dependencies

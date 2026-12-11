@@ -80,20 +80,22 @@ succeeds.
 
 ### 1. Node.js on the VM
 
-CI builds with Node 22 on x86_64 Ubuntu. The VM needs Node 22 as well, and on
-the `PATH` of a **non-interactive** SSH session, which is how CI runs commands.
-Node from nvm usually isn't (`.bashrc` returns early for non-interactive
-shells), so install it from NodeSource:
+CI tests and builds with Node 26 on x86_64 Ubuntu, the version the SIT VM
+runs. Node must be on the `PATH` of a **non-interactive** SSH session, which is
+how CI runs commands. Node from nvm usually isn't (`.bashrc` returns early for
+non-interactive shells); NodeSource's package is:
 
 ```bash
 ssh <sit-vm> 'command -v node; node -v; uname -m'
-# want: /usr/bin/node, v22.x, x86_64
+# want: /usr/bin/node, v26.x, x86_64
 ```
 
-If node is missing or not 22:
+If the VM's Node major version changes, change `node-version` in
+`.github/workflows/deploy-sit.yml` to match (each deploy warns when they
+differ). To install Node from NodeSource:
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
 sudo apt -y install nodejs
 ```
 
