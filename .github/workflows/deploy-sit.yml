@@ -1,6 +1,7 @@
 # Checks every pushed branch. The SIT branch (repository variable SIT_BRANCH,
 # default feat/wallets-transfers) is also built and deployed to the SIT VM, and
-# "Run workflow" deploys whichever branch you pick. See DEPLOYMENT.md.
+# "Run workflow" deploys whichever branch you pick. The VM side is
+# scripts/release.sh.
 name: CI and SIT deploy
 
 on:
@@ -18,9 +19,49 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: Lint, type-check, test and build
-    runs-on: ubuntu-24.04 # x86_64 like the SIT VM, so native modules match it
+  # Lint, Type-check, Test and Build run in parallel; the deploy waits for all four.
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26 # the SIT VM's Node major: check and build on what runs there
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: ESLint
+        run: yarn eslint "{src,apps,libs,test}/**/*.ts" # `yarn lint` would --fix
+
+      - name: Prettier
+        run: yarn prettier --check "src/**/*.ts"
+
+  typecheck:
+    name: Type-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile # postinstall generates the Prisma client's types
+
+      - name: tsc
+        run: yarn tsc --noEmit
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     services:
@@ -48,28 +89,16 @@ jobs:
       # machine's time zone, and the tests are written for Dhaka. Runners are UTC.
       TZ: Asia/Dhaka
 
-    outputs:
-      deploy: ${{ steps.target.outputs.deploy }}
-
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 26 # the SIT VM's Node major: test and build on what runs there
+          node-version: 26
           cache: yarn
 
       - name: Install dependencies
-        run: yarn install --frozen-lockfile # postinstall generates the Prisma client
-
-      - name: Lint
-        run: yarn eslint "{src,apps,libs,test}/**/*.ts" # `yarn lint` would --fix
-
-      - name: Check formatting
-        run: yarn prettier --check "src/**/*.ts"
-
-      - name: Type-check
-        run: yarn tsc --noEmit
+        run: yarn install --frozen-lockfile
 
       - name: Apply migrations to an empty database
         run: yarn prisma migrate deploy
@@ -83,6 +112,27 @@ jobs:
 
       - name: Unit and integration tests
         run: yarn test --runInBand
+
+  build:
+    name: Build
+    runs-on: ubuntu-24.04 # x86_64 like the SIT VM, so native modules match it
+    timeout-minutes: 15
+    env:
+      CHECKPOINT_DISABLE: '1'
+
+    outputs:
+      deploy: ${{ steps.target.outputs.deploy }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
 
       - name: Build
         run: yarn build
@@ -128,8 +178,9 @@ jobs:
 
   deploy:
     name: Deploy to SIT
-    needs: check
-    if: needs.check.outputs.deploy == 'true'
+    # Only after Lint, Type-check, Test and Build have all passed.
+    needs: [lint, typecheck, test, build]
+    if: needs.build.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Holds the SIT VM's secrets for now; production itself runs on Vercel.
