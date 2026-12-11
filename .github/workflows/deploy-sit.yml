@@ -160,8 +160,26 @@ jobs:
         run: |
           NAME="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
           echo "Release $NAME from $GITHUB_REF_NAME"
-          scp -o BatchMode=yes release.tgz "$VM:/tmp/expense-api-$NAME.tgz"
-          ssh -o BatchMode=yes "$VM" bash -s -- "$NAME" <<'EOF'
+
+          # A connection that doesn't open within 20 seconds is tried again, up
+          # to 3 times; one that goes silent for a minute is closed.
+          ssh_opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ConnectionAttempts=3
+                    -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+
+          # Sending the file again is harmless, so the whole upload is retried.
+          for attempt in 1 2 3; do
+            scp "${ssh_opts[@]}" release.tgz "$VM:/tmp/expense-api-$NAME.tgz" && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Could not upload the release to the VM after 3 attempts"
+              exit 1
+            fi
+            echo "Upload failed (attempt $attempt of 3); retrying in 15 seconds"
+            sleep 15
+          done
+
+          # Activation is not repeated: if the connection dropped halfway, the
+          # VM could still be activating. Only opening the connection is retried.
+          ssh "${ssh_opts[@]}" "$VM" bash -s -- "$NAME" <<'EOF'
           set -euo pipefail
           NAME="$1"
           DIR="$HOME/expense-api/releases/$NAME"
