@@ -1,0 +1,24 @@
+# Installed to /etc/systemd/system/expense-api.service by scripts/release.sh,
+# which fills in the VM user, the app folder and the node path. Edit it in the
+# repository, not on the VM: the next deploy replaces it.
+[Unit]
+Description=Expense tracker API
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=__USER__
+# The release's .env links to __ROOT__/.env; the app reads it from here.
+WorkingDirectory=__ROOT__/current
+ExecStart=__NODE__ dist/main.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

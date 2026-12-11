@@ -1,0 +1,169 @@
+# Checks every pushed branch. The SIT branch (repository variable SIT_BRANCH,
+# default feat/wallets-transfers) is also built and deployed to the SIT VM, and
+# "Run workflow" deploys whichever branch you pick. See DEPLOYMENT.md.
+name: CI and SIT deploy
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+# One run per branch at a time. A newer push waits instead of cancelling a
+# deploy that's halfway through; pushes queued behind it collapse into one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, type-check, test and build
+    runs-on: ubuntu-24.04 # x86_64 like the SIT VM, so native modules match it
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: expense_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d expense_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # A throwaway database only CI uses: migrations are applied to it and the
+      # integration tests create and drop their own schemas in it.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/expense_ci
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/expense_ci
+      CHECKPOINT_DISABLE: '1'
+
+    outputs:
+      deploy: ${{ steps.target.outputs.deploy }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile # postinstall generates the Prisma client
+
+      - name: Lint
+        run: yarn eslint "{src,apps,libs,test}/**/*.ts" # `yarn lint` would --fix
+
+      - name: Check formatting
+        run: yarn prettier --check "src/**/*.ts"
+
+      - name: Type-check
+        run: yarn tsc --noEmit
+
+      - name: Apply migrations to an empty database
+        run: yarn prisma migrate deploy
+
+      - name: Check the migrations match the schema
+        run: |
+          if ! yarn -s prisma migrate diff --from-config-datasource --to-schema src/prisma --exit-code; then
+            echo "::error::src/prisma has changes that no migration creates. Run: yarn prisma migrate dev --name <description>"
+            exit 1
+          fi
+
+      - name: Unit and integration tests
+        run: yarn test --runInBand
+
+      - name: Build
+        run: yarn build
+
+      - name: Decide whether to deploy
+        id: target
+        env:
+          SIT_BRANCH: ${{ vars.SIT_BRANCH || 'feat/wallets-transfers' }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$GITHUB_REF_NAME" = "$SIT_BRANCH" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Not the SIT branch ($SIT_BRANCH): checked only, not deployed."
+          fi
+
+      # The release holds only what runs on the VM: the build, production
+      # dependencies (with the Prisma client and CLI for migrations), the Prisma
+      # schema and migrations, and the scripts.
+      - name: Package the release
+        if: steps.target.outputs.deploy == 'true'
+        run: |
+          mkdir -p release/src
+          cp -R dist package.json yarn.lock prisma.config.ts scripts release/
+          cp -R src/prisma release/src/prisma
+          (cd release && yarn install --production --frozen-lockfile --non-interactive)
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "branch=$GITHUB_REF_NAME"
+            echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "node=$(node -p 'process.versions.node')"
+          } > release/RELEASE
+          tar -czf release.tgz -C release .
+          ls -lh release.tgz
+
+      - name: Upload the release
+        if: steps.target.outputs.deploy == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release.tgz
+          retention-days: 7
+
+  deploy:
+    name: Deploy to SIT
+    needs: check
+    if: needs.check.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: sit
+    # One deploy at a time, whichever branch it comes from.
+    concurrency:
+      group: sit-deploy
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+
+      - name: Set up SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload and activate the release
+        env:
+          VM: ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }}
+        run: |
+          NAME="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+          echo "Release $NAME from $GITHUB_REF_NAME"
+          scp -o BatchMode=yes release.tgz "$VM:/tmp/expense-api-$NAME.tgz"
+          ssh -o BatchMode=yes "$VM" bash -s -- "$NAME" <<'EOF'
+          set -euo pipefail
+          NAME="$1"
+          DIR="$HOME/expense-api/releases/$NAME"
+          TGZ="/tmp/expense-api-$NAME.tgz"
+          mkdir -p "$DIR"
+          tar -xzf "$TGZ" -C "$DIR"
+          rm -f "$TGZ"
+          bash "$DIR/scripts/release.sh" activate "$NAME"
+          EOF

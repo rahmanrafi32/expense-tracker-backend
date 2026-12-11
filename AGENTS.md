@@ -50,6 +50,12 @@ directory `src/prisma/`, not a root-level `prisma/` directory.
 | Prisma deploy | `yarn prisma migrate deploy` |
 | Prisma Studio | `yarn prisma studio` |
 
+CI runs `eslint` without `--fix`, `prettier --check`, `tsc --noEmit`, a
+migration drift check, and the tests with a real PostgreSQL, so a change
+to `src/prisma` without a migration fails the build. `prisma` and `dotenv`
+are production dependencies: the VM runs `prisma migrate deploy` from the
+release.
+
 Before declaring an implementation task complete, run `yarn build` and `yarn lint`. Because lint auto-fixes, inspect `git diff` afterward. Never
 use `// @ts-ignore` or an eslint-disable comment to hide an underlying issue.
 
@@ -154,6 +160,8 @@ analytics below.
 | `**/*.spec.ts` | Colocated unit tests and opt-in PostgreSQL integration tests (`*.integration.spec.ts`) |
 | `test/` | Intended e2e test location; currently absent |
 | `docker-compose.yml` | Local PostgreSQL 16 service and persistent volume |
+| `.github/workflows/deploy-sit.yml` | CI for every branch; builds and deploys the SIT branch to the SIT VM (see `DEPLOYMENT.md`) |
+| `scripts/` | VM-side `release.sh` (activate, rollback, list), nightly `backup.sh`, and the `expense-api` systemd unit template |
 | `prisma.config.ts` | Prisma 7 schema, datasource, and migration-path configuration |
 
 ## Code style and NestJS conventions
