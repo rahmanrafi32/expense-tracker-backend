@@ -41,53 +41,68 @@ export class InsightsService {
     await assertOwnsBook(this.prisma, userId, dto.bookId);
     const { startDate, endDate } = this.getMonthDateRange(dto.month, dto.year);
 
-    const [totals, openingTotals, loanTotals, dpsTotals, transferLegs] =
-      await Promise.all([
-        this.prisma.transaction.groupBy({
-          by: ['type'],
-          where: {
-            bookId: dto.bookId,
-            loanId: null,
-            dpsId: null,
-            date: { gte: startDate, lt: endDate },
+    const [
+      totals,
+      openingTotals,
+      loanTotals,
+      dpsTotals,
+      premiumPayouts,
+      transferLegs,
+    ] = await Promise.all([
+      this.prisma.transaction.groupBy({
+        by: ['type'],
+        where: {
+          bookId: dto.bookId,
+          loanId: null,
+          dpsId: null,
+          premiumPayoutId: null,
+          date: { gte: startDate, lt: endDate },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.groupBy({
+        by: ['type'],
+        where: { bookId: dto.bookId, date: { lt: startDate } },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.groupBy({
+        by: ['type'],
+        where: {
+          bookId: dto.bookId,
+          loanId: { not: null },
+          date: { gte: startDate, lt: endDate },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.groupBy({
+        by: ['type'],
+        where: {
+          bookId: dto.bookId,
+          dpsId: { not: null },
+          date: { gte: startDate, lt: endDate },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.aggregate({
+        where: {
+          bookId: dto.bookId,
+          premiumPayoutId: { not: null },
+          date: { gte: startDate, lt: endDate },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.transaction.findMany({
+        where: {
+          bookId: dto.bookId,
+          transferId: { not: null },
+          type: {
+            in: [TransactionType.TRANSFER_IN, TransactionType.TRANSFER_OUT],
           },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.groupBy({
-          by: ['type'],
-          where: { bookId: dto.bookId, date: { lt: startDate } },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.groupBy({
-          by: ['type'],
-          where: {
-            bookId: dto.bookId,
-            loanId: { not: null },
-            date: { gte: startDate, lt: endDate },
-          },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.groupBy({
-          by: ['type'],
-          where: {
-            bookId: dto.bookId,
-            dpsId: { not: null },
-            date: { gte: startDate, lt: endDate },
-          },
-          _sum: { amount: true },
-        }),
-        this.prisma.transaction.findMany({
-          where: {
-            bookId: dto.bookId,
-            transferId: { not: null },
-            type: {
-              in: [TransactionType.TRANSFER_IN, TransactionType.TRANSFER_OUT],
-            },
-            date: { gte: startDate, lt: endDate },
-          },
-          select: TRANSFER_LEG_SELECT,
-        }),
-      ]);
+          date: { gte: startDate, lt: endDate },
+        },
+        select: TRANSFER_LEG_SELECT,
+      }),
+    ]);
     // Money sent to and received from other books (savings books among them), per book.
     const moved = groupMovedBetweenBooks(dto.bookId, transferLegs);
 
@@ -108,10 +123,14 @@ export class InsightsService {
     // balance without counting as ordinary income or spending.
     const dpsCashIn = typeTotal(dpsTotals, TransactionType.INCOME);
     const dpsCashOut = typeTotal(dpsTotals, TransactionType.EXPENSE);
+    // An insurance payout returns what the premiums paid in, like a DPS payout. (The
+    // premiums themselves stay ordinary bills.)
+    const premiumCashIn = premiumPayouts._sum.amount ?? new Prisma.Decimal(0);
     const availableCash = openingBalance
       .plus(totalIncome)
       .plus(loanCashIn)
       .plus(dpsCashIn)
+      .plus(premiumCashIn)
       .plus(transferCashIn)
       .plus(walletOpeningCashIn);
     const closingBalance = availableCash
@@ -132,6 +151,7 @@ export class InsightsService {
       loanCashOut: toAmount(loanCashOut),
       dpsCashIn: toAmount(dpsCashIn),
       dpsCashOut: toAmount(dpsCashOut),
+      premiumCashIn: toAmount(premiumCashIn),
       movedOut: movedResponse(moved.out),
       movedIn: movedResponse(moved.in),
       netSavings: toAmount(netSavings),
@@ -153,6 +173,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -210,6 +231,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         type: { in: [TransactionType.INCOME, TransactionType.EXPENSE] },
         date: { gte: startDate, lt: endDate },
       },
@@ -254,6 +276,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -287,6 +310,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },
@@ -332,6 +356,7 @@ export class InsightsService {
         bookId: dto.bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         type: TransactionType.EXPENSE,
         date: { gte: startDate, lt: endDate },
       },

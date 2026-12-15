@@ -12,6 +12,7 @@ model Book {
   updatedAt               DateTime            @updatedAt
   loans                   Loan[]
   dps                     Dps[]
+  premiums                Premium[]
   transactions            Transaction[]
   commitments             ReccuringExpenses[]
   goals                   Goal[]

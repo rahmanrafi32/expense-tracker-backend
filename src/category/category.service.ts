@@ -116,9 +116,13 @@ export class CategoryService {
       where: { categoryId: categoryId },
     });
 
-    if (transactionCount > 0 || sinkingFundCount > 0) {
+    const premiumCount = await this.prisma.premium.count({
+      where: { categoryId: categoryId },
+    });
+
+    if (transactionCount > 0 || sinkingFundCount > 0 || premiumCount > 0) {
       throw new BadRequestException(
-        'Cannot delete category that is being used in transactions or sinking funds',
+        'Cannot delete category that is being used in transactions, sinking funds or premiums',
       );
     }
 

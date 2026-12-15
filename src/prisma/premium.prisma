@@ -1,0 +1,82 @@
+/// ACTIVE until its payout is recorded. Being paid up (every premium paid) is derived, not stored.
+enum PremiumStatus {
+  ACTIVE
+  MATURED
+  SURRENDERED
+}
+
+enum PremiumPaymentSource {
+  /// Recorded by marking the linked bill paid, or by paying the premium; can be reversed.
+  RECORDED
+  /// A payment the linked bill posted before it was attached; kept as history only.
+  IMPORTED
+}
+
+/// An insurance policy (a pension plan is one too) paid in premiums: a fixed amount every period for a set number
+/// of premiums, then a payout at maturity (or on surrender). It is linked to the recurring bill
+/// that pays it, so paying the bill records the premium.
+model Premium {
+  id                 String             @id @default(uuid())
+  bookId             String
+  book               Book               @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  name               String             @db.VarChar(200)
+  /// The insurer.
+  provider           String?            @db.VarChar(200)
+  policyNumber       String?            @db.VarChar(100)
+  /// One premium.
+  amount             Decimal            @db.Decimal(14, 2)
+  frequency          ExpenseFrequency
+  /// Due date of the first premium of the policy; premium n is due n-1 periods later.
+  firstDueDate       DateTime           @db.Date
+  /// How many premiums the policy's paying term has.
+  totalPremiums      Int
+  maturityDate       DateTime?          @db.Date
+  /// The payout expected at maturity.
+  maturityAmount     Decimal?           @db.Decimal(14, 2)
+  /// The policy's face amount (what it pays on a claim).
+  faceAmount         Decimal?           @db.Decimal(14, 2)
+  /// Days after a due date the insurer still accepts the premium; it is overdue only after them.
+  graceDays          Int                @default(30)
+  /// Premiums paid before they were recorded in the app.
+  openingPaidCount   Int                @default(0)
+  openingPaidAmount  Decimal            @default(0) @db.Decimal(14, 2)
+  /// The category of a premium paid without a bill.
+  categoryId         String?
+  category           Category?          @relation("PremiumCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  /// The recurring bill that pays it. Null when it has none (it is then paid from the premium).
+  recurringExpenseId String?            @unique
+  recurringExpense   ReccuringExpenses? @relation("PremiumBill", fields: [recurringExpenseId], references: [id], onDelete: SetNull)
+  status             PremiumStatus      @default(ACTIVE)
+  closedDate         DateTime?          @db.Date
+  payoutAmount       Decimal?           @db.Decimal(14, 2)
+  notes              String?
+  payments           PremiumPayment[]
+  /// The INCOME row of its maturity or surrender payout.
+  payoutTransactions Transaction[]      @relation("PremiumPayout")
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([bookId, status])
+  @@index([categoryId])
+}
+
+/// One premium paid: the EXPENSE row, or the TRANSFER_OUT leg, that paid it.
+model PremiumPayment {
+  id                     String               @id @default(uuid())
+  premiumId              String
+  premium                Premium              @relation(fields: [premiumId], references: [id], onDelete: Cascade)
+  amount                 Decimal              @db.Decimal(14, 2)
+  /// The date of the cash row.
+  date                   DateTime
+  source                 PremiumPaymentSource
+  transactionId          String               @unique
+  transaction            Transaction          @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  /// What reversing a RECORDED payment puts back: the bill's due date and its sinking fund's
+  /// cycle start and saved money from before the payment.
+  previousDueDate        DateTime?
+  previousCycleStartedAt DateTime?
+  fundReleased           Decimal?             @db.Decimal(14, 2)
+  createdAt              DateTime             @default(now())
+
+  @@index([premiumId, date])
+}

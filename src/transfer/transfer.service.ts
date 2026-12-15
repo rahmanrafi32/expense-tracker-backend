@@ -67,7 +67,18 @@ export class TransferService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    await this.prisma.$transaction((tx) => this.removeInTx(tx, userId, id));
+    await this.prisma.$transaction(async (tx) => {
+      // A transfer that paid a premium is undone from the premium, which also puts the bill's
+      // due date back. (The premium's reversal calls `removeInTx` itself.)
+      const paidPremium = await tx.premiumPayment.count({
+        where: { transaction: { transferId: id, transfer: { userId } } },
+      });
+      if (paidPremium)
+        throw new BadRequestException(
+          'This transfer paid a premium. Reverse the payment from the premium to undo it',
+        );
+      await this.removeInTx(tx, userId, id);
+    });
   }
 
   /**

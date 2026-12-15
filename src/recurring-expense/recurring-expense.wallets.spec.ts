@@ -8,6 +8,9 @@ import { RecurringExpenseService } from './recurring-expense.service';
 describe('Marking a bill paid with wallets', () => {
   function setup(wallet: unknown) {
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
+      premium: { findUnique: jest.fn().mockResolvedValue(null) },
       bookWallet: { findFirst: jest.fn().mockResolvedValue(wallet) },
       reccuringExpenses: { update: jest.fn() },
       transaction: { create: jest.fn() },

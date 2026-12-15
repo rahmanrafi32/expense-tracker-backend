@@ -21,6 +21,10 @@ export const transferDetailInclude = {
   legs: {
     select: {
       emergencyFund: { select: emergencySelect },
+      // The premium a transfer bill paid with it; the outgoing leg is the payment.
+      premiumPayment: {
+        select: { premium: { select: { id: true, name: true } } },
+      },
       allocationBatch: {
         select: {
           allocations: {
@@ -68,6 +72,9 @@ export function toTransferDetail(transfer: TransferWithNames): TransferDetail {
     remark: transfer.remark,
     createdAt: transfer.createdAt,
     emergency: transferEmergency(transfer),
+    premium:
+      transfer.legs.find((leg) => leg.premiumPayment)?.premiumPayment
+        ?.premium ?? null,
   };
 }
 

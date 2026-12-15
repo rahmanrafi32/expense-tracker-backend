@@ -25,6 +25,10 @@ import { localCalendarDay } from '../utils/date';
 import { TransferService } from '../transfer/transfer.service';
 import { checkTransferTarget } from './recurring-transfer-target';
 import { assertOwnsBook } from '../book/book-access';
+import {
+  premiumForBill,
+  recordPremiumPayment,
+} from '../premiums/premium-payments';
 
 /** The wallet a recurring transfer goes to, as the list shows it. */
 const TRANSFER_TARGET_SELECT = {
@@ -33,6 +37,32 @@ const TRANSFER_TARGET_SELECT = {
   bookId: true,
   book: { select: { name: true } },
 } satisfies Prisma.BookWalletSelect;
+
+/** The premium a bill pays, as bill lists show it. */
+const PREMIUM_LINK_SELECT = {
+  id: true,
+  name: true,
+  totalPremiums: true,
+  openingPaidCount: true,
+  graceDays: true,
+  _count: { select: { payments: true } },
+} satisfies Prisma.PremiumSelect;
+
+type PremiumLink = Prisma.PremiumGetPayload<{
+  select: typeof PREMIUM_LINK_SELECT;
+}>;
+
+const premiumLink = (premium: PremiumLink | null) =>
+  premium
+    ? {
+        id: premium.id,
+        name: premium.name,
+        paidCount: premium.openingPaidCount + premium._count.payments,
+        totalPremiums: premium.totalPremiums,
+        // Days after the due date the insurer still accepts it; overdue only after them.
+        graceDays: premium.graceDays,
+      }
+    : null;
 
 @Injectable()
 export class RecurringExpenseService {
@@ -64,7 +94,22 @@ export class RecurringExpenseService {
 
   private async insert(userId: string, dto: CreateRecurringExpenseDto) {
     await assertOwnsBook(this.prisma, userId, dto.bookId);
+    const created = await this.prisma.$transaction((tx) =>
+      this.insertInTx(tx, userId, dto),
+    );
+    return this.findCreated(created);
+  }
 
+  /**
+   * Creates a bill, and the sinking fund a bill that isn't monthly is saved up for, inside the
+   * caller's database transaction; returns its id. Used by `create` and when a premium makes
+   * the bill that pays it. The caller checks the user owns the book.
+   */
+  async insertInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    dto: CreateRecurringExpenseDto,
+  ): Promise<string> {
     const decimalAmount = new Prisma.Decimal(dto.amount);
 
     if (decimalAmount.isNegative()) {
@@ -82,73 +127,68 @@ export class RecurringExpenseService {
     // A transfer is neither income nor spending, so it has no category.
     const category = isTransfer
       ? null
-      : await this.findCategoryOrThrow(userId, dto.categoryId);
+      : await this.findCategoryOrThrow(userId, dto.categoryId, tx);
 
-    const created = await this.prisma.$transaction(
-      async (tx: Prisma.TransactionClient) => {
-        // The bill is paid from now on, so its wallet must be one it can take a row now.
-        const wallet = await placeRow(tx, userId, {
-          bookId: dto.bookId,
-          walletId: dto.walletId,
-          paymentMethodId: dto.paymentMethodId,
-          date: new Date(),
-        });
-        const target =
-          isTransfer && targetWalletId
-            ? await checkTransferTarget(
-                tx,
-                userId,
-                { bookId: dto.bookId, walletId: wallet.walletId },
-                targetWalletId,
-              )
-            : null;
-        const recurringExpense = await tx.reccuringExpenses.create({
-          data: {
-            id: dto.id,
-            bookId: dto.bookId,
-            name: dto.name,
-            amount: decimalAmount,
-            kind: isTransfer ? RecurringKind.TRANSFER : RecurringKind.EXPENSE,
-            transferToWalletId: target?.walletId ?? null,
-            categoryId: category?.id ?? null,
-            paymentMethodId: wallet.paymentMethodId,
-            walletId: wallet.walletId,
-            frequency: dto.frequency,
-            nextDueDate: dto.nextDueDate,
-            status: ExpenseStatus.UNPAID,
-          },
-        });
-
-        // A bill that isn't monthly is saved up for in a sinking fund. A transfer is the
-        // saving itself, so it never gets one.
-        if (category && dto.frequency !== 'MONTHLY') {
-          await tx.sinkingFund.create({
-            data: {
-              bookId: dto.bookId,
-              name: dto.name,
-              targetAmount: decimalAmount,
-              savedAmount: new Prisma.Decimal(0),
-              cycleStartedAt: dayjs().toDate(),
-              deadline: dto.nextDueDate,
-              categoryId: category.id,
-              recurringExpenseId: recurringExpense.id,
-            },
-          });
-        }
-        return recurringExpense.id;
+    // The bill is paid from now on, so its wallet must be one it can take a row now.
+    const wallet = await placeRow(tx, userId, {
+      bookId: dto.bookId,
+      walletId: dto.walletId,
+      paymentMethodId: dto.paymentMethodId,
+      date: new Date(),
+    });
+    const target =
+      isTransfer && targetWalletId
+        ? await checkTransferTarget(
+            tx,
+            userId,
+            { bookId: dto.bookId, walletId: wallet.walletId },
+            targetWalletId,
+          )
+        : null;
+    const recurringExpense = await tx.reccuringExpenses.create({
+      data: {
+        id: dto.id,
+        bookId: dto.bookId,
+        name: dto.name,
+        amount: decimalAmount,
+        kind: isTransfer ? RecurringKind.TRANSFER : RecurringKind.EXPENSE,
+        transferToWalletId: target?.walletId ?? null,
+        categoryId: category?.id ?? null,
+        paymentMethodId: wallet.paymentMethodId,
+        walletId: wallet.walletId,
+        frequency: dto.frequency,
+        nextDueDate: dto.nextDueDate,
+        status: ExpenseStatus.UNPAID,
       },
-    );
+    });
 
-    return this.findCreated(created);
+    // A bill that isn't monthly is saved up for in a sinking fund. A transfer is the
+    // saving itself, so it never gets one.
+    if (category && dto.frequency !== 'MONTHLY') {
+      await tx.sinkingFund.create({
+        data: {
+          bookId: dto.bookId,
+          name: dto.name,
+          targetAmount: decimalAmount,
+          savedAmount: new Prisma.Decimal(0),
+          cycleStartedAt: dayjs().toDate(),
+          deadline: dto.nextDueDate,
+          categoryId: category.id,
+          recurringExpenseId: recurringExpense.id,
+        },
+      });
+    }
+    return recurringExpense.id;
   }
 
   /** The user's own category or a built-in one; a bill must have one. */
   private async findCategoryOrThrow(
     userId: string,
     categoryId: string | undefined,
+    db: Pick<Prisma.TransactionClient, 'category'> = this.prisma,
   ) {
     const category = categoryId
-      ? await this.prisma.category.findFirst({
+      ? await db.category.findFirst({
           where: {
             id: categoryId,
             OR: [{ userId }, { isDefault: true, userId: null }],
@@ -187,8 +227,14 @@ export class RecurringExpenseService {
 
     let status: ExpenseStatus;
 
-    if (daysUntilDue < 0) {
+    if (bill.endedAt) {
+      // Its premiums are all paid (or the policy paid out): nothing is due any more.
+      status = ExpenseStatus.PAID;
+    } else if (daysUntilDue < -(bill.premium?.graceDays ?? 0)) {
+      // A premium's bill is still in time during the insurer's grace period.
       status = ExpenseStatus.OVERDUE;
+    } else if (daysUntilDue < 0) {
+      status = ExpenseStatus.UNPAID;
     } else if (daysUntilDue <= 7) {
       status = ExpenseStatus.UNPAID;
     } else {
@@ -237,6 +283,7 @@ export class RecurringExpenseService {
             deadline: true,
           },
         },
+        premium: { select: PREMIUM_LINK_SELECT },
       },
     });
 
@@ -250,6 +297,8 @@ export class RecurringExpenseService {
       kind: b.kind,
       frequency: b.frequency,
       nextDueDate: b.nextDueDate,
+      // Set once the bill's premium is paid up or paid out; it is then never due again.
+      endedAt: b.endedAt,
       createdAt: b.createdAt,
       updatedAt: b.updatedAt,
 
@@ -268,6 +317,8 @@ export class RecurringExpenseService {
           }
         : null,
       sinkingFund: b.sinkingFund,
+      // The insurance premium this bill pays, if any.
+      premium: premiumLink(b.premium),
 
       ...this.computeExpenseDisplay(b, now),
     }));
@@ -287,6 +338,7 @@ export class RecurringExpenseService {
             deadline: true,
           },
         },
+        premium: { select: PREMIUM_LINK_SELECT },
       },
     });
     if (!expense) throw new NotFoundException(`Bill ${id} not found`);
@@ -300,6 +352,7 @@ export class RecurringExpenseService {
     return {
       ...expense,
       category: expense.category?.name || null,
+      premium: premiumLink(expense.premium),
       ...this.computeExpenseDisplay(expense, now),
     };
   }
@@ -308,6 +361,17 @@ export class RecurringExpenseService {
     const expense = await this.getExpenseOrThrow(userId, id);
     const kind = dto.kind ?? expense.kind;
     const isTransfer = kind === RecurringKind.TRANSFER;
+
+    // A premium's bill pays exactly its premium: what and how often come from the premium.
+    if (
+      expense.premium &&
+      ((dto.amount !== undefined &&
+        !new Prisma.Decimal(dto.amount).equals(expense.amount)) ||
+        (dto.frequency !== undefined && dto.frequency !== expense.frequency))
+    )
+      throw new BadRequestException(
+        `${expense.name} pays the premium ${expense.premium.name}. Change its amount or frequency from the premium`,
+      );
 
     if (dto.amount !== undefined) {
       const decimalAmount = new Prisma.Decimal(dto.amount);
@@ -472,6 +536,13 @@ export class RecurringExpenseService {
   async markPaid(userId: string, id: string): Promise<ReccuringExpenses> {
     const expense = await this.getExpenseOrThrow(userId, id);
 
+    if (expense.endedAt)
+      throw new BadRequestException(
+        expense.premium
+          ? `Every premium of ${expense.premium.name} is paid, so ${expense.name} isn't due any more`
+          : `${expense.name} has ended and isn't due any more`,
+      );
+
     if (expense.kind === RecurringKind.TRANSFER)
       return this.markTransferPaid(userId, expense);
 
@@ -494,6 +565,9 @@ export class RecurringExpenseService {
     const nextDueDate = nextDueDateAfter(expense);
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      // Serializes payments on the book, so two can't both pay a premium's last premium.
+      await assertOwnsBook(tx, userId, expense.bookId, { lock: true });
+      const premium = await premiumForBill(tx, id);
       const paymentDate = dayjs();
       // Paid now, so the wallet already existed; this refuses an archived wallet. A bill
       // without a wallet id is paid from the main wallet.
@@ -510,7 +584,7 @@ export class RecurringExpenseService {
         },
       });
 
-      await tx.transaction.create({
+      const payment = await tx.transaction.create({
         data: {
           bookId: expense.bookId,
           type: TransactionType.EXPENSE,
@@ -542,16 +616,31 @@ export class RecurringExpenseService {
           },
         });
       } else {
+        // Recorded against the row, so reversing a premium payment can give it back.
         await this.allocationService.consumeUnallocated(
           tx,
           expense.bookId,
           new Prisma.Decimal(expense.amount),
+          payment.id,
         );
       }
 
+      if (premium)
+        await recordPremiumPayment(tx, premium, {
+          transactionId: payment.id,
+          amount: payment.amount,
+          date: payment.date,
+          previousDueDate: expense.nextDueDate,
+          previousCycleStartedAt: sinkingFund?.cycleStartedAt ?? null,
+          fundReleased: sinkingFund?.savedAmount ?? null,
+        });
+
       await this.balanceService.updateBookBalance(tx, expense.bookId);
 
-      return updated;
+      // The last premium ends the bill; return it as saved.
+      return premium
+        ? tx.reccuringExpenses.findUniqueOrThrow({ where: { id } })
+        : updated;
     });
   }
 
@@ -580,7 +669,7 @@ export class RecurringExpenseService {
       );
 
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      await this.transferService.createInTx(
+      const transferId = await this.transferService.createInTx(
         tx,
         userId,
         {
@@ -595,12 +684,29 @@ export class RecurringExpenseService {
         },
         { recurringExpenseId: payment.id },
       );
-      return tx.reccuringExpenses.update({
+      // `createInTx` has locked both books, so the premium's count can't change under us.
+      const premium = await premiumForBill(tx, payment.id);
+      const updated = await tx.reccuringExpenses.update({
         where: { id: payment.id },
         data: {
           status: ExpenseStatus.PAID,
           nextDueDate: nextDueDateAfter(payment).toDate(),
         },
+      });
+      if (!premium) return updated;
+
+      const outgoing = await tx.transaction.findFirstOrThrow({
+        where: { transferId, type: TransactionType.TRANSFER_OUT },
+        select: { id: true, amount: true, date: true },
+      });
+      await recordPremiumPayment(tx, premium, {
+        transactionId: outgoing.id,
+        amount: outgoing.amount,
+        date: outgoing.date,
+        previousDueDate: payment.nextDueDate,
+      });
+      return tx.reccuringExpenses.findUniqueOrThrow({
+        where: { id: payment.id },
       });
     });
   }
@@ -619,6 +725,38 @@ export class RecurringExpenseService {
     return main.id;
   }
 
+  /**
+   * Keeps a premium's bill in step with the premium, inside the premium's database transaction:
+   * the bill pays one premium, so its name and amount (and its sinking fund's name and target)
+   * follow the premium's. The target can't drop below what the fund has already saved.
+   */
+  async syncFromPremiumInTx(
+    tx: Prisma.TransactionClient,
+    billId: string,
+    changes: { name?: string; amount?: Prisma.Decimal },
+  ): Promise<void> {
+    if (changes.name === undefined && changes.amount === undefined) return;
+    const fund = await tx.sinkingFund.findUnique({
+      where: { recurringExpenseId: billId },
+      select: { id: true, savedAmount: true },
+    });
+    if (changes.amount && fund && changes.amount.lt(fund.savedAmount))
+      throw new BadRequestException(
+        `Amount cannot be less than the ${new Prisma.Decimal(
+          fund.savedAmount,
+        ).toFixed(2)} already saved for it`,
+      );
+    await tx.reccuringExpenses.update({
+      where: { id: billId },
+      data: { name: changes.name, amount: changes.amount },
+    });
+    if (fund)
+      await tx.sinkingFund.update({
+        where: { id: fund.id },
+        data: { name: changes.name, targetAmount: changes.amount },
+      });
+  }
+
   async remove(userId: string, id: string): Promise<ReccuringExpenses> {
     await this.getExpenseOrThrow(userId, id);
     return this.prisma.reccuringExpenses.delete({ where: { id } });
@@ -631,8 +769,9 @@ export class RecurringExpenseService {
     });
     if (!book) throw new NotFoundException(`Book ${bookId} not found`);
 
+    // An ended bill (its premium is paid up) is never due again.
     const bills = await this.prisma.reccuringExpenses.findMany({
-      where: { bookId },
+      where: { bookId, endedAt: null },
     });
     const now = dayjs();
     const endOfMonth = now.endOf('month');

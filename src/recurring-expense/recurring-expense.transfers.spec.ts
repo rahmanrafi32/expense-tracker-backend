@@ -85,6 +85,7 @@ function setup({
     },
     sinkingFund: { create: jest.fn(), update: jest.fn() },
     transaction: { create: jest.fn() },
+    premium: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const prisma = {
     ...tx,

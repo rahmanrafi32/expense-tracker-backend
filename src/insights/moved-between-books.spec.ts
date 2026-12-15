@@ -158,7 +158,11 @@ describe('Money moved between books', () => {
       ]);
     const prisma = {
       book: { findFirst: jest.fn().mockResolvedValue({ id: EXPENSE }) },
-      transaction: { groupBy, findMany },
+      transaction: {
+        groupBy,
+        findMany,
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+      },
     };
     const service = new InsightsService(prisma as unknown as PrismaService);
 

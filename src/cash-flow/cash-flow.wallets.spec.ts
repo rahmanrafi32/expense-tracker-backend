@@ -32,6 +32,7 @@ function setup(monthlyIncome = '0') {
     },
     loan: { findMany: jest.fn().mockResolvedValue([]) },
     dps: { findMany: jest.fn().mockResolvedValue([]) },
+    premium: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const trends = {
     getSpendingTrendForBook: jest

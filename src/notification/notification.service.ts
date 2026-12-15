@@ -83,6 +83,7 @@ export class NotificationService {
     const result = await this.prisma.reccuringExpenses.updateMany({
       where: {
         status: ExpenseStatus.PAID,
+        endedAt: null,
         nextDueDate: {
           gte: dueMonthStart.toDate(),
           lte: dueMonthEnd.toDate(),
@@ -110,8 +111,10 @@ export class NotificationService {
         `${endDate.format('YYYY-MM-DD')}`,
     );
 
+    // An ended bill (its premium is paid up) is never due, so it gets no reminder.
     const expenses = await this.prisma.reccuringExpenses.findMany({
       where: {
+        endedAt: null,
         nextDueDate: {
           gte: now.toDate(),
           lte: endDate.toDate(),
