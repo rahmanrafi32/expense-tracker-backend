@@ -93,6 +93,8 @@ analytics below.
   paid for (Insights' `forBills`). Goals then get the same amount as before:
   what arrived, at most the book's unallocated money, taken from the new money
   first.
+  A book's unallocated money is the sum of its batches' `unallocatedAmount`;
+  `GET /books` and `GET /books/:id` return it as `unallocatedAmount`.
 - **Recurring expenses** — Monthly, quarterly, half-yearly, and yearly bills
   with due status, automatic payment posting, and linked sinking funds.
 - **Goals and sinking funds** — Deadline-based targets and planned future

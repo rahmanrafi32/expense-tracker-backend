@@ -37,7 +37,11 @@ export class BookController {
 
   @Get()
   @ApiOperation({ summary: "Get the signed-in user's books" })
-  @ApiResponse({ status: 200, description: 'List of books' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'List of books, each with its unallocated money (`unallocatedAmount`)',
+  })
   findAll(@CurrentUserId() userId: string) {
     // Older clients send ?userId=; it is ignored, so nobody can list another user's books.
     return this.bookService.findAllByUser(userId);
@@ -45,7 +49,11 @@ export class BookController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get a book by id' })
-  @ApiResponse({ status: 200, description: 'Book details' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Book details, with its unallocated money (`unallocatedAmount`)',
+  })
   findOne(@Param('id') id: string, @CurrentUserId() userId: string) {
     return this.bookService.findOwned(id, userId);
   }
