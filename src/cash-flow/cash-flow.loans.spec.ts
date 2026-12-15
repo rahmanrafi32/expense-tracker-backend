@@ -60,6 +60,7 @@ function setup(loans: ReturnType<typeof loan>[]) {
     },
     loan: { findMany: jest.fn().mockResolvedValue(loans) },
     dps: { findMany: jest.fn().mockResolvedValue([]) },
+    premium: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const trends = {
     getSpendingTrendForBook: jest

@@ -51,6 +51,7 @@ function setup(stored: Stored | null) {
     transaction: {
       delete: jest.fn().mockImplementation(log('delete fee')),
     },
+    premiumPayment: { count: jest.fn().mockResolvedValue(0) },
   };
   const prisma = {
     $transaction: jest.fn(

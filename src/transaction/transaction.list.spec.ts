@@ -21,6 +21,7 @@ const topUp = {
   toBook: { name: 'Expense' },
   fromPaymentMethod: { name: 'City Bank' },
   toPaymentMethod: { name: 'bKash' },
+  legs: [],
 };
 
 const ROWS = [

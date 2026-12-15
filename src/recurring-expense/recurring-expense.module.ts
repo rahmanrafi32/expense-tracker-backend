@@ -9,5 +9,7 @@ import { TransferModule } from '../transfer/transfer.module';
   imports: [BalanceModule, AllocationModule, TransferModule],
   controllers: [RecurringExpenseController],
   providers: [RecurringExpenseService],
+  // The premiums module creates, syncs and pays the bills that pay premiums.
+  exports: [RecurringExpenseService],
 })
 export class RecurringExpenseModule {}

@@ -1,5 +1,6 @@
 import { loanProgress } from '../loans/loans.service';
 import { dpsProgress, installmentDueDate } from '../dps/dps-progress';
+import { premiumDueDate, premiumProgress } from '../premiums/premium-progress';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   BookType,
@@ -178,6 +179,7 @@ export class CashFlowService {
       sinkingFunds,
       loans,
       dpsAccounts,
+      premiums,
       incomeSoFar,
     ] = await Promise.all([
       this.spendingTrendsService.getSpendingTrendForBook(bookId),
@@ -203,16 +205,26 @@ export class CashFlowService {
           date: true,
           loanId: true,
           dpsId: true,
+          premiumPayoutId: true,
         },
       }),
+      // An ended bill (its premium is paid up) is never due again.
       this.prisma.reccuringExpenses.findMany({
         where: {
           bookId,
+          endedAt: null,
           nextDueDate: { lte: endDate.endOf('day').toDate() },
         },
         include: {
           transferToWallet: {
             select: { bookId: true, book: { select: { type: true } } },
+          },
+          premium: {
+            select: {
+              totalPremiums: true,
+              openingPaidCount: true,
+              _count: { select: { payments: true } },
+            },
           },
         },
       }),
@@ -238,6 +250,10 @@ export class CashFlowService {
         where: { bookId, status: 'ACTIVE' },
         include: { installments: true },
       }),
+      this.prisma.premium.findMany({
+        where: { bookId, status: 'ACTIVE' },
+        include: { payments: true },
+      }),
       // Ordinary income received so far this month (as the averages count it).
       this.prisma.transaction.aggregate({
         where: {
@@ -245,6 +261,7 @@ export class CashFlowService {
           type: TransactionType.INCOME,
           loanId: null,
           dpsId: null,
+          premiumPayoutId: null,
           emergencyFundId: null,
           date: {
             gte: today.startOf('month').toDate(),
@@ -270,7 +287,8 @@ export class CashFlowService {
       if (
         transaction.type === TransactionType.INCOME &&
         !transaction.loanId &&
-        !transaction.dpsId
+        !transaction.dpsId &&
+        !transaction.premiumPayoutId
       ) {
         incomeMonthsWithPlans.add(transactionDate.format('YYYY-MM'));
       }
@@ -320,6 +338,41 @@ export class CashFlowService {
         );
     }
 
+    // A premium paid by a bill goes out with the bill (below). One without a bill goes out on its
+    // own due dates (missed ones on the first projection day). The expected payout comes back on
+    // the maturity date, like a DPS.
+    for (const premium of premiums) {
+      const progress = premiumProgress(premium);
+      if (!premium.recurringExpenseId && progress.nextPremiumNo)
+        for (
+          let n = progress.nextPremiumNo;
+          n <= premium.totalPremiums;
+          n += 1
+        ) {
+          const dueDay = dayjs(
+            premiumDueDate(premium.firstDueDate, premium.frequency, n),
+          );
+          if (dueDay.isAfter(endDate, 'day')) break;
+          calendar.add(
+            dueDay.isBefore(projectionStartDate, 'day')
+              ? projectionStartDate
+              : dueDay,
+            'bills',
+            new Prisma.Decimal(premium.amount).negated(),
+          );
+        }
+      if (!premium.maturityAmount || !progress.maturityDate) continue;
+      const maturityDay = dayjs(progress.maturityDate);
+      if (!maturityDay.isAfter(endDate, 'day'))
+        calendar.add(
+          maturityDay.isBefore(projectionStartDate, 'day')
+            ? projectionStartDate
+            : maturityDay,
+          'other',
+          new Prisma.Decimal(premium.maturityAmount),
+        );
+    }
+
     const incomeProjection =
       spendingTrend.monthsWithIncome > 0
         ? new Prisma.Decimal(spendingTrend.averageMonthlyIncome)
@@ -352,27 +405,38 @@ export class CashFlowService {
       if (!kind) continue;
       let billDueDate = dayjs(bill.nextDueDate).startOf('day');
       const frequencyMonths = EXPENSE_FREQUENCY_MONTHS[bill.frequency];
+      // A premium's bill stops after the policy's last premium.
+      let paymentsLeft = bill.premium
+        ? bill.premium.totalPremiums -
+          bill.premium.openingPaidCount -
+          bill.premium._count.payments
+        : Infinity;
 
       // Due today or earlier and not paid: still owed, so it goes out on the first day.
       if (billDueDate.isBefore(projectionStartDate, 'day')) {
-        calendar.add(
-          projectionStartDate,
-          kind,
-          new Prisma.Decimal(bill.amount).negated(),
-        );
+        if (paymentsLeft > 0) {
+          calendar.add(
+            projectionStartDate,
+            kind,
+            new Prisma.Decimal(bill.amount).negated(),
+          );
+          paymentsLeft -= 1;
+        }
         while (billDueDate.isBefore(projectionStartDate, 'day'))
           billDueDate = billDueDate.add(frequencyMonths, 'month');
       }
 
       while (
-        billDueDate.isBefore(endDate, 'day') ||
-        billDueDate.isSame(endDate, 'day')
+        paymentsLeft > 0 &&
+        (billDueDate.isBefore(endDate, 'day') ||
+          billDueDate.isSame(endDate, 'day'))
       ) {
         calendar.add(
           billDueDate,
           kind,
           new Prisma.Decimal(bill.amount).negated(),
         );
+        paymentsLeft -= 1;
         billDueDate = billDueDate.add(frequencyMonths, 'month');
       }
     }
@@ -416,8 +480,9 @@ function plannedRowKind(row: {
   type: TransactionType;
   loanId: string | null;
   dpsId: string | null;
+  premiumPayoutId: string | null;
 }): FlowKind {
-  if (row.loanId) return 'other';
+  if (row.loanId || row.premiumPayoutId) return 'other';
   if (row.dpsId)
     return row.type === TransactionType.EXPENSE ? 'toSavings' : 'other';
   if (row.type === TransactionType.INCOME) return 'income';

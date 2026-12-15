@@ -66,6 +66,7 @@ describe('Cash flow with DPS', () => {
       },
       loan: { findMany: jest.fn().mockResolvedValue([]) },
       dps: { findMany: jest.fn().mockResolvedValue([dps]) },
+      premium: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const trends = {
       getSpendingTrendForBook: jest

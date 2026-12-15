@@ -34,6 +34,12 @@ model Transaction {
   dps            Dps?            @relation(fields: [dpsId], references: [id], onDelete: Cascade)
   dpsInstallment DpsInstallment?
 
+  /// Set only on a premium's maturity or surrender payout (INCOME). Premium payments are
+  /// linked through `premiumPayment` instead, and stay ordinary expenses or transfer legs.
+  premiumPayoutId String?
+  premiumPayout   Premium?        @relation("PremiumPayout", fields: [premiumPayoutId], references: [id], onDelete: Cascade)
+  premiumPayment  PremiumPayment?
+
   /// Set on the TRANSFER_OUT and TRANSFER_IN legs of a transfer.
   transferId     String?
   transfer       Transfer?   @relation("TransferLegs", fields: [transferId], references: [id], onDelete: Cascade)
@@ -46,6 +52,7 @@ model Transaction {
   @@index([bookId, date, createdAt, id])
   @@index([loanId])
   @@index([dpsId])
+  @@index([premiumPayoutId])
   @@index([transferId])
   @@index([walletId])
 }

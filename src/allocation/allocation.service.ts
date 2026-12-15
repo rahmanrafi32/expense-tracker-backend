@@ -617,6 +617,45 @@ export class AllocationService {
     await tx.allocationBatch.delete({ where: { id: batch.id } });
   }
 
+  /**
+   * Gives back what was saved in a sinking fund after `since`: its automatic deposits are removed
+   * and their money returns to the batches it came from, as unallocated money. Used when a bill
+   * payment is reversed, so the fund's previous cycle can be put back. Deposits made by hand
+   * can't be traced to a batch, so they stop the reversal.
+   */
+  async releaseFundDepositsSince(
+    tx: Prisma.TransactionClient,
+    sinkingFundId: string,
+    since: Date,
+  ) {
+    const deposits = await tx.sinkingFundDeposit.findMany({
+      where: { sinkingFundId, createdAt: { gt: since } },
+      select: {
+        id: true,
+        amount: true,
+        reserveAllocation: { select: { id: true, batchId: true } },
+      },
+    });
+    const automatic = deposits.flatMap(({ reserveAllocation, ...deposit }) =>
+      reserveAllocation ? [{ ...deposit, allocation: reserveAllocation }] : [],
+    );
+    if (automatic.length !== deposits.length)
+      throw new BadRequestException(
+        'Money was added to its sinking fund by hand since this payment. Remove that deposit first',
+      );
+    for (const { allocation, ...deposit } of automatic) {
+      await tx.sinkingFundDeposit.delete({ where: { id: deposit.id } });
+      await tx.reserveAllocation.delete({ where: { id: allocation.id } });
+      await tx.allocationBatch.update({
+        where: { id: allocation.batchId },
+        data: {
+          allocatedAmount: { decrement: deposit.amount },
+          unallocatedAmount: { increment: deposit.amount },
+        },
+      });
+    }
+  }
+
   private async undoSinkingFundDeposit(
     tx: Prisma.TransactionClient,
     deposit: {
@@ -683,8 +722,15 @@ export class AllocationService {
       orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
     });
 
+    // A fund whose bill has ended (its premium is paid up) has nothing left to save for.
     const funds = await tx.sinkingFund.findMany({
-      where: { bookId },
+      where: {
+        bookId,
+        OR: [
+          { recurringExpenseId: null },
+          { recurringExpense: { endedAt: null } },
+        ],
+      },
       orderBy: { deadline: 'asc' },
       include: {
         recurringExpense: { select: { frequency: true } },

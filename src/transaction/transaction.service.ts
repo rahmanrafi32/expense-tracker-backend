@@ -446,13 +446,14 @@ export class TransactionService {
           loan: { select: { id: true, personName: true, direction: true } },
           loanRepayment: { select: { id: true } },
           dps: { select: { id: true, bankName: true } },
-          transfer: { select: transferLegSelect },
+          ...PREMIUM_CONTEXT,
+          transfer: { select: { ...transferLegSelect, ...TRANSFER_PREMIUM } },
           transferFeeFor: { select: { id: true } },
         },
       }),
       this.prisma.transaction.groupBy({
         by: ['type'],
-        where: { ...where, loanId: null, dpsId: null },
+        where: { ...where, loanId: null, dpsId: null, premiumPayoutId: null },
         orderBy: { type: 'asc' },
         _sum: { amount: true },
       }),
@@ -472,17 +473,22 @@ export class TransactionService {
       totals.find((t) => t.type === 'EXPENSE')?._sum?.amount ?? 0;
 
     return {
-      data: transactions.map(({ transfer, ...transaction }) => {
-        const wallet = walletOfRow(wallets, transaction);
-        return {
-          ...transaction,
-          wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
-          transfer: transfer ? toTransferLeg(transfer, transaction.type) : null,
-          balanceAfterTransaction: balanceAfterTransactionById.get(
-            transaction.id,
-          ),
-        };
-      }),
+      data: transactions.map(
+        ({ transfer, premiumPayment, premiumPayout, ...transaction }) => {
+          const wallet = walletOfRow(wallets, transaction);
+          return {
+            ...transaction,
+            premium: premiumContext(premiumPayment, premiumPayout, transfer),
+            wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
+            transfer: transfer
+              ? toTransferLeg(transfer, transaction.type)
+              : null,
+            balanceAfterTransaction: balanceAfterTransactionById.get(
+              transaction.id,
+            ),
+          };
+        },
+      ),
       nextCursor,
       totalIncome,
       totalExpense,
@@ -497,6 +503,8 @@ export class TransactionService {
         loan: { select: { id: true, personName: true, direction: true } },
         loanRepayment: { select: { id: true } },
         dps: { select: { id: true, bankName: true } },
+        ...PREMIUM_CONTEXT,
+        transfer: { select: TRANSFER_PREMIUM },
         transferFeeFor: { select: { id: true } },
         category: {
           select: {
@@ -518,7 +526,11 @@ export class TransactionService {
       throw new NotFoundException(`Transaction with id ${id} not found`);
     }
 
-    return this.withBalanceAfterTransaction(transaction);
+    const { premiumPayment, premiumPayout, transfer, ...row } = transaction;
+    return this.withBalanceAfterTransaction({
+      ...row,
+      premium: premiumContext(premiumPayment, premiumPayout, transfer),
+    });
   }
 
   async update(
@@ -531,6 +543,7 @@ export class TransactionService {
       include: {
         book: { select: { userId: true } },
         transferFeeFor: { select: { id: true } },
+        premiumPayment: { select: { id: true } },
       },
     });
 
@@ -549,6 +562,8 @@ export class TransactionService {
         'Use DPS endpoints to correct DPS transactions',
       );
     }
+
+    assertNotPremiumRow(existingTransaction);
 
     // A fee row's form sends its wallet back unchanged; a row without a wallet id is in the
     // main wallet, so compare with that.
@@ -709,6 +724,7 @@ export class TransactionService {
         'Use DPS endpoints to delete DPS transactions',
       );
     }
+    assertNotPremiumRow(transaction);
     this.assertNotTransferOrOpeningBalance(transaction);
     return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const deletedTransaction = await tx.transaction.delete({
@@ -843,4 +859,64 @@ export class TransactionService {
         new Prisma.Decimal(0),
     };
   }
+}
+
+/**
+ * A premium's payments and payout are corrected through the premium endpoints, which also put
+ * back the bill's due date and sinking fund (a payment) or the policy's status (a payout).
+ */
+function assertNotPremiumRow(row: {
+  premiumPayoutId: string | null;
+  premiumPayment?: { id: string } | null;
+  premium?: { role: 'PAYMENT' | 'PAYOUT' } | null;
+}): void {
+  if (row.premiumPayoutId)
+    throw new BadRequestException(
+      "This is a premium's payout. Reopen the premium to undo it",
+    );
+  if (row.premiumPayment || row.premium?.role === 'PAYMENT')
+    throw new BadRequestException(
+      'This row paid a premium. Reverse the payment from the premium to undo it',
+    );
+}
+
+/** What a row needs to say it belongs to a premium (see `premiumContext`). */
+const PREMIUM_CONTEXT = {
+  premiumPayment: { select: { premium: { select: { id: true, name: true } } } },
+  premiumPayout: { select: { id: true, name: true } },
+} satisfies Prisma.TransactionInclude;
+
+/**
+ * Finds the premium a transfer paid (a `TRANSFER` bill's payment is linked to its outgoing leg),
+ * so both of its legs say so: the incoming one may be in another book.
+ */
+const TRANSFER_PREMIUM = {
+  legs: {
+    where: { premiumPayment: { isNot: null } },
+    select: {
+      premiumPayment: {
+        select: { premium: { select: { id: true, name: true } } },
+      },
+    },
+  },
+} satisfies Prisma.TransferSelect;
+
+type PaidPremium = { premium: { id: string; name: string } } | null;
+
+/**
+ * The premium a row paid (`PAYMENT`, either leg of a transfer that paid it included) or is the
+ * payout of (`PAYOUT`), or null. Apps show it on the row and hide edit and delete, because these
+ * rows are corrected from the premium.
+ */
+function premiumContext(
+  premiumPayment: PaidPremium,
+  premiumPayout: { id: string; name: string } | null,
+  transfer?: { legs: { premiumPayment: PaidPremium }[] } | null,
+) {
+  const paid =
+    premiumPayment ??
+    transfer?.legs.find((leg) => leg.premiumPayment)?.premiumPayment;
+  if (paid) return { ...paid.premium, role: 'PAYMENT' as const };
+  if (premiumPayout) return { ...premiumPayout, role: 'PAYOUT' as const };
+  return null;
 }

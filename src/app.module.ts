@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { BookModule } from './book/book.module';
 import { LoansModule } from './loans/loans.module';
 import { DpsModule } from './dps/dps.module';
+import { PremiumsModule } from './premiums/premiums.module';
 import { TransactionModule } from './transaction/transaction.module';
 import { CategoryModule } from './category/category.module';
 import { PaymentMethodModule } from './payment-method/payment-method.module';
@@ -37,6 +38,7 @@ import { AllExceptionsFilter, ResponseInterceptor } from './common';
     BookModule,
     LoansModule,
     DpsModule,
+    PremiumsModule,
     TransactionModule,
     CategoryModule,
     PaymentMethodModule,

@@ -27,6 +27,11 @@ export type TransferDetail = {
    * a savings book) or a repayment (money put back). Deleting the transfer deletes it too.
    */
   emergency: TransferEmergency | null;
+  /**
+   * The premium this transfer paid (a premium's `TRANSFER` bill), or null. It can't be deleted
+   * here: the payment is reversed from the premium.
+   */
+  premium: { id: string; name: string } | null;
 };
 
 export type TransferEmergency = {

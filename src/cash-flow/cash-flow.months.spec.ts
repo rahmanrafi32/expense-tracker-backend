@@ -56,6 +56,7 @@ function setup(bills: Bill[], dps: unknown[] = []) {
     },
     loan: { findMany: jest.fn().mockResolvedValue([]) },
     dps: { findMany: jest.fn().mockResolvedValue(dps) },
+    premium: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const trends = {
     getSpendingTrendForBook: jest.fn().mockResolvedValue({

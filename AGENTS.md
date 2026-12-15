@@ -117,6 +117,12 @@ analytics below.
   transaction. DPS transactions can't be edited through transaction
   endpoints. Progress is derived in `src/dps/dps-progress.ts`, by calendar day
   in `APP_TIMEZONE`.
+- **Premiums** — Insurance policies (pension plans included; there is no type)
+  paid in fixed premiums (monthly to yearly) for a set number of premiums, with an
+  optional maturity date, expected payout, and face amount. Paid, pending, and
+  total paid are derived from opening figures (premiums paid before the app)
+  plus recorded payments. A premium is normally paid by its linked recurring
+  bill (see "Premium rules"); DPS stays separate for bank schemes.
 - **Cash flow and analytics** — Daily projections with shortfall detection,
   spending trends, monthly dashboards, category/payment-method breakdowns,
   and yearly trends.
@@ -149,6 +155,7 @@ analytics below.
 | `src/sinking-funds/` | Sinking funds and deposits |
 | `src/loans/` | Book-scoped loans, repayments, reversals, summaries, and DTOs |
 | `src/dps/` | DPS accounts, installments, payouts, progress helpers, and DTOs |
+| `src/premiums/` | Insurance/pension premiums, their bill link and payment write path (`premium-payments.ts`), progress (`premium-progress.ts`), payouts, and DTOs |
 | `src/email-notification/` | Password-reset email delivery through Resend |
 | `src/database/` | Global Prisma service, its adapter (`serial-pg-adapter.ts`), database module, and the integration-test schema helper |
 | `src/prisma/` | Prisma schema fragments, `schema.prisma`, and migrations |
@@ -198,7 +205,9 @@ analytics below.
 
 - Prisma schema changes belong in `src/prisma/` and require a migration. Use
   Prisma’s configured schema path; do not create a root `prisma/` directory.
-- Commit generated migration directories. Never edit an applied migration.
+- Commit generated migration directories. Never edit an applied migration,
+  even an uncommitted one: a developer's database may already have it (Prisma
+  then reports drift and asks for a reset). Add a new migration instead.
 - Never hand-edit generated Prisma client output.
 - `PrismaService` uses `DATABASE_URL` through `SerialPrismaPg`
   (`src/database/serial-pg-adapter.ts`), a `@prisma/adapter-pg` wrapper that
@@ -284,6 +293,49 @@ analytics below.
   `src/database/test-database.test-helper.ts` and must never fall back to
   `DATABASE_URL` for connections. Report
   skipped integration tests honestly when no test database is available.
+
+## Premium rules
+
+- **One write path.** A premium payment is a `PremiumPayment` linked to the
+  cash row that paid it: the bill's `EXPENSE` row or, for a `TRANSFER` bill,
+  the outgoing leg. `RecurringExpenseService.markPaid` (both kinds) and
+  `POST /premiums/:id/payments` record it with `premiumForBill` /
+  `recordPremiumPayment` (`src/premiums/premium-payments.ts`) in the same
+  database transaction, after the book lock. Those are plain functions so the
+  recurring module never depends on the premiums module; `PremiumsModule`
+  imports `RecurringExpenseModule`.
+- **The bill.** A premium either creates its bill (`insertInTx`; a non-monthly
+  `EXPENSE` bill gets its sinking fund as usual) or attaches an existing one,
+  whose amount and frequency must match. Attaching imports the bill's earlier
+  rows as `IMPORTED` payments; opening figures come from `paidSoFarCount` /
+  `paidSoFarAmount` minus what the app holds. The bill's amount and frequency
+  change only from the premium (`syncFromPremiumInTx`). Detaching drops the
+  imported payments.
+- **Due dates.** A premium paid through a bill is due when the bill is (the user may pay on
+  the 16th although the policy's dates are the 1st); without one it follows the policy's
+  schedule. `premiumProgress` takes the bill for this; pass it wherever progress is shown.
+- **Grace period.** Without a bill, due dates are the insurer's (`firstDueDate` plus whole periods). A
+  premium is overdue only after `graceDays` (default 30, or 15 for monthly) past its due date;
+  until then it is still due (`isInGrace`, `graceEndsOn`). Its linked bill shows `OVERDUE`
+  only after the same grace (`premium.graceDays` on the bill).
+- **Ended bills.** Once a premium is paid up or paid out its bill gets
+  `endedAt`: it can't be marked paid and is skipped by the summary, cash flow,
+  reminders, and sinking-fund allocation. A reversal or reopening clears it.
+  Cash flow caps a premium bill's projected payments at the premiums left.
+- **Reversal.** Only the latest `RECORDED` payment can be reversed
+  (`DELETE /premiums/:id/payments/:paymentId`): it deletes the row (or the
+  whole transfer), gives back consumed unallocated money, restores the bill's
+  due date, and puts the sinking fund's saved money and cycle back from the
+  payment's snapshot, first releasing automatic deposits made since
+  (`releaseFundDepositsSince`). Premium rows can't be changed or deleted
+  through `/transactions` or `DELETE /transfers/:id`. Transaction rows (both legs of a transfer
+  that paid one) and transfer details name their premium (`premium`) so apps can hide those
+  actions.
+- **Payout.** `POST /premiums/:id/close` (`MATURED` not before `maturityDate`,
+  or `SURRENDERED`) posts an `INCOME` row with `premiumPayoutId`. Like DPS
+  payouts it moves the balance but is excluded from ordinary income, savings,
+  and trends (`premiumCashIn` in monthly overviews) and is never allocated.
+  Premium payments themselves stay ordinary bills (fixed spending).
 
 ## Wallet and transfer rules
 

@@ -39,6 +39,7 @@ export class SpendingTrendsService {
         bookId,
         loanId: null,
         dpsId: null,
+        premiumPayoutId: null,
         date: {
           gte: startDate.toDate(),
           lt: endDate.toDate(),

@@ -22,12 +22,17 @@ model ReccuringExpenses {
   frequency          ExpenseFrequency
   nextDueDate        DateTime
   status             ExpenseStatus    @default(UNPAID)
+  /// When it stopped being due: its premium's last premium was paid, or the policy paid out.
+  /// An ended bill is kept for its history but is never due, projected or reminded of again.
+  endedAt            DateTime?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
   transactions Transaction[] @relation("RecurringExpenseTransaction")
 
   sinkingFund SinkingFund? @relation("RecurringExpenseFund")
+  /// The insurance premium this bill pays.
+  premium     Premium?     @relation("PremiumBill")
 
   @@index([bookId])
   @@index([nextDueDate])

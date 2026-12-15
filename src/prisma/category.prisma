@@ -12,6 +12,7 @@ model Category {
   sinkingFunds      SinkingFund[]       @relation("SinkingFundCategory")
   reccuringExpenses ReccuringExpenses[] @relation("RecurringExpenseCategory")
   emergencyFunds    EmergencyFund[]
+  premiums          Premium[]           @relation("PremiumCategory")
 
   @@unique([name, userId])
   @@index([userId])

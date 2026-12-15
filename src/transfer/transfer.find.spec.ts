@@ -58,6 +58,7 @@ describe('GET /transfers/:id', () => {
       remark: 'Insurance',
       createdAt: stored.createdAt,
       emergency: null,
+      premium: null,
     });
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'transfer', userId: 'user' } }),
