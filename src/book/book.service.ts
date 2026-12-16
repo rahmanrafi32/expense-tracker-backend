@@ -76,10 +76,11 @@ export class BookService {
   }
 
   async findAllByUser(userId: string) {
-    return this.prisma.book.findMany({
+    const books = await this.prisma.book.findMany({
       where: { userId },
       orderBy: { createdAt: 'asc' },
     });
+    return this.withUnallocated(books);
   }
 
   async findOne(id: string) {
@@ -100,7 +101,32 @@ export class BookService {
     if (!book) {
       throw new NotFoundException(`Book with id ${id} not found`);
     }
-    return book;
+    const [withAmount] = await this.withUnallocated([book]);
+    return withAmount;
+  }
+
+  /**
+   * Adds `unallocatedAmount` to each book: money that arrived and was not set aside for
+   * emergency repayment, sinking funds, or goals, and that no expense has used yet. It is the
+   * sum of the book's allocation batches' unallocated money.
+   */
+  private async withUnallocated<T extends { id: string }>(books: T[]) {
+    if (books.length === 0) return [];
+    const sums = await this.prisma.allocationBatch.groupBy({
+      by: ['bookId'],
+      where: {
+        bookId: { in: books.map((book) => book.id) },
+        unallocatedAmount: { gt: 0 },
+      },
+      _sum: { unallocatedAmount: true },
+    });
+    const byBook = new Map(
+      sums.map((sum) => [sum.bookId, sum._sum.unallocatedAmount]),
+    );
+    return books.map((book) => ({
+      ...book,
+      unallocatedAmount: byBook.get(book.id) ?? new Prisma.Decimal(0),
+    }));
   }
 
   async update(
