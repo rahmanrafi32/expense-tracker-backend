@@ -73,7 +73,8 @@ analytics below.
 - **Books** — Independent ledgers with currency, monthly income,
   expected-monthly-expense baseline, calculated balance, and cascading records.
   Deleting a book keeps its transfers' history on the other book (see "Wallet
-  and transfer rules").
+  and transfer rules"). `GET /books/:id/summaries?include=recurring,dps,emergency`
+  returns several summaries in one request, each as its own endpoint returns it.
 - **Transactions and balance** — Rows of type `INCOME`, `EXPENSE`,
   `TRANSFER_IN`, `TRANSFER_OUT`, and `OPENING_BALANCE`. Only `INCOME` and
   `EXPENSE` are income and spending; every type moves the balance. Balance is

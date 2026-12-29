@@ -8,5 +8,7 @@ import { DpsService } from './dps.service';
   imports: [BalanceModule, AllocationModule],
   controllers: [DpsController],
   providers: [DpsService],
+  // The book's combined summaries (`GET /books/:id/summaries`) include the DPS one.
+  exports: [DpsService],
 })
 export class DpsModule {}
