@@ -418,6 +418,12 @@ analytics below.
   as its outgoing leg, and counts as no change in the running balance. Rows
   carry `wallet` (`{ id, name }` or null) and `transfer` (direction and the
   other side's book and wallet names).
+- **List speed.** `GET /transactions` fills the first screen of a book, so it
+  makes few trips to the database. Everything a row names (category, loan, DPS,
+  premium, transfer) comes from one joined query, `loadTransactionLabels`
+  (`src/transaction/transaction-labels.ts`); add new labels there, never as a
+  Prisma `include`, which sends one query per relation. Queries that don't need
+  each other's results run together with `Promise.all`.
 - **Deleting a book.** In one database transaction: lock the book, copy its
   name to `deletedFromBookName` / `deletedToBookName` on its transfers, delete
   it (its legs, fee rows, and wallets cascade), then delete transfers left with

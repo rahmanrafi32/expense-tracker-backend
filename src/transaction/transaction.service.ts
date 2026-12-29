@@ -9,7 +9,8 @@ import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { placeRow } from '../wallet/wallet-guard';
 import { walletOfRow, walletRowsWhere } from '../wallet/wallet-rows';
-import { toTransferLeg, transferLegSelect } from '../transfer/transfer-leg';
+import { toTransferLeg } from '../transfer/transfer-leg';
+import { loadTransactionLabels } from './transaction-labels';
 import { ExportTransactionsQueryDto } from './dto/export-transactions-query.dto';
 import { TransactionType } from './enums/transaction-type.enum';
 import {
@@ -331,16 +332,19 @@ export class TransactionService {
     paymentMethodId?: string,
     walletId?: string,
   ) {
-    await assertOwnsBook(this.prisma, userId, bookId);
-
-    const wallets = await this.prisma.bookWallet.findMany({
-      where: { bookId },
-      select: {
-        id: true,
-        isMain: true,
-        name: true,
-      },
-    });
+    // Queries that don't need each other's results run together: this endpoint fills the first
+    // screen of a book, and every wait on the database adds to it.
+    const [, wallets] = await Promise.all([
+      assertOwnsBook(this.prisma, userId, bookId),
+      this.prisma.bookWallet.findMany({
+        where: { bookId },
+        select: {
+          id: true,
+          isMain: true,
+          name: true,
+        },
+      }),
+    ]);
 
     const where: Prisma.TransactionWhereInput = {
       bookId,
@@ -364,12 +368,15 @@ export class TransactionService {
     } else {
       // A transfer between two wallets of this book is one row: its outgoing leg, which the app
       // labels "City Bank → bKash". A wallet's own history shows its leg instead.
+      // Money from a deleted book has no `fromBookId`; it must be asked for by name, because SQL
+      // drops a row whose comparison with NULL is neither true nor false.
       where.AND = [
         {
-          NOT: {
-            type: LedgerType.TRANSFER_IN,
-            transfer: { is: { fromBookId: bookId, toBookId: bookId } },
-          },
+          OR: [
+            { type: { not: LedgerType.TRANSFER_IN } },
+            { transfer: { is: { fromBookId: null } } },
+            { transfer: { is: { fromBookId: { not: bookId } } } },
+          ],
         },
       ];
     }
@@ -434,23 +441,8 @@ export class TransactionService {
 
     const skip = cursor ? parseInt(cursor, 10) : 0;
 
-    const [transactions, totals] = await this.prisma.$transaction([
-      this.prisma.transaction.findMany({
-        where,
-        orderBy,
-        take: limit,
-        skip,
-        include: {
-          category: { select: { id: true, name: true } },
-          paymentMethod: { select: { id: true, name: true } },
-          loan: { select: { id: true, personName: true, direction: true } },
-          loanRepayment: { select: { id: true } },
-          dps: { select: { id: true, bankName: true } },
-          ...PREMIUM_CONTEXT,
-          transfer: { select: { ...transferLegSelect, ...TRANSFER_PREMIUM } },
-          transferFeeFor: { select: { id: true } },
-        },
-      }),
+    const [transactions, totals] = await Promise.all([
+      this.prisma.transaction.findMany({ where, orderBy, take: limit, skip }),
       this.prisma.transaction.groupBy({
         by: ['type'],
         where: { ...where, loanId: null, dpsId: null, premiumPayoutId: null },
@@ -458,11 +450,11 @@ export class TransactionService {
         _sum: { amount: true },
       }),
     ]);
-    const balanceAfterTransactionById =
-      await this.getBalanceAfterTransactionById(
-        bookId,
-        transactions.map((transaction) => transaction.id),
-      );
+    const ids = transactions.map((transaction) => transaction.id);
+    const [labelsById, balanceAfterTransactionById] = await Promise.all([
+      loadTransactionLabels(this.prisma, ids),
+      this.getBalanceAfterTransactionById(bookId, ids),
+    ]);
 
     const hasNextPage = transactions.length === limit;
     const nextCursor = hasNextPage ? String(skip + limit) : null;
@@ -473,22 +465,23 @@ export class TransactionService {
       totals.find((t) => t.type === 'EXPENSE')?._sum?.amount ?? 0;
 
     return {
-      data: transactions.map(
-        ({ transfer, premiumPayment, premiumPayout, ...transaction }) => {
-          const wallet = walletOfRow(wallets, transaction);
-          return {
-            ...transaction,
-            premium: premiumContext(premiumPayment, premiumPayout, transfer),
-            wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
-            transfer: transfer
-              ? toTransferLeg(transfer, transaction.type)
-              : null,
-            balanceAfterTransaction: balanceAfterTransactionById.get(
-              transaction.id,
-            ),
-          };
-        },
-      ),
+      data: transactions.flatMap((transaction) => {
+        const labels = labelsById.get(transaction.id);
+        // Deleted after the page was read.
+        if (!labels) return [];
+        const { transfer, paidPremium, premiumPayout, ...names } = labels;
+        const wallet = walletOfRow(wallets, transaction);
+        return {
+          ...transaction,
+          ...names,
+          premium: premiumRole(paidPremium, premiumPayout),
+          wallet: wallet ? { id: wallet.id, name: wallet.name } : null,
+          transfer: transfer ? toTransferLeg(transfer, transaction.type) : null,
+          balanceAfterTransaction: balanceAfterTransactionById.get(
+            transaction.id,
+          ),
+        };
+      }),
       nextCursor,
       totalIncome,
       totalExpense,
@@ -916,7 +909,14 @@ function premiumContext(
   const paid =
     premiumPayment ??
     transfer?.legs.find((leg) => leg.premiumPayment)?.premiumPayment;
-  if (paid) return { ...paid.premium, role: 'PAYMENT' as const };
-  if (premiumPayout) return { ...premiumPayout, role: 'PAYOUT' as const };
+  return premiumRole(paid?.premium ?? null, premiumPayout);
+}
+
+function premiumRole(
+  paid: { id: string; name: string } | null,
+  payout: { id: string; name: string } | null,
+) {
+  if (paid) return { ...paid, role: 'PAYMENT' as const };
+  if (payout) return { ...payout, role: 'PAYOUT' as const };
   return null;
 }

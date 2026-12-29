@@ -1,26 +1,24 @@
 import { Prisma, TransactionType } from '@prisma/client';
 
-/** What a transactions list needs to label a transfer leg ("City Bank → bKash"). */
-export const transferLegSelect = {
-  id: true,
-  fee: true,
-  fromBookId: true,
-  toBookId: true,
-  deletedFromBookName: true,
-  deletedToBookName: true,
-  deletedFromWalletName: true,
-  deletedToWalletName: true,
-  fromBook: { select: { name: true } },
-  toBook: { select: { name: true } },
-  fromPaymentMethod: { select: { name: true } },
-  toPaymentMethod: { select: { name: true } },
-  fromWallet: { select: { name: true } },
-  toWallet: { select: { name: true } },
-} satisfies Prisma.TransferSelect;
+type Named = { name: string } | null;
 
-type TransferOfLeg = Prisma.TransferGetPayload<{
-  select: typeof transferLegSelect;
-}>;
+/** What a transactions list needs to label a transfer leg ("City Bank → bKash"). */
+export type TransferOfLeg = {
+  id: string;
+  fee: Prisma.Decimal;
+  fromBookId: string | null;
+  toBookId: string | null;
+  deletedFromBookName: string | null;
+  deletedToBookName: string | null;
+  deletedFromWalletName: string | null;
+  deletedToWalletName: string | null;
+  fromBook: Named;
+  toBook: Named;
+  fromPaymentMethod: Named;
+  toPaymentMethod: Named;
+  fromWallet: Named;
+  toWallet: Named;
+};
 
 /** A transfer leg's link to its transfer, seen from the leg: where the money went or came from. */
 export type TransferLegView = {
