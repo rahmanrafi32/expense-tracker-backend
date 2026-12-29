@@ -8,5 +8,7 @@ import { TransferModule } from '../transfer/transfer.module';
   imports: [BalanceModule, TransferModule],
   controllers: [EmergencyController],
   providers: [EmergencyService],
+  // The book's combined summaries (`GET /books/:id/summaries`) include the emergency one.
+  exports: [EmergencyService],
 })
 export class EmergencyFundsModule {}

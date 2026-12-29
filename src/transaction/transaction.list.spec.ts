@@ -10,18 +10,16 @@ const WALLETS = [
   { id: 'bkash', isMain: false, name: 'bKash' },
 ];
 
-const topUp = {
-  id: 'transfer',
+/** What the labels query returns for the transfer's row; the others have no linked records. */
+const TOP_UP_LABELS = {
+  transferId: 'transfer',
   fee: new Prisma.Decimal('0'),
   fromBookId: 'book',
   toBookId: 'book',
-  deletedFromBookName: null,
-  deletedToBookName: null,
-  fromBook: { name: 'Expense' },
-  toBook: { name: 'Expense' },
-  fromPaymentMethod: { name: 'City Bank' },
-  toPaymentMethod: { name: 'bKash' },
-  legs: [],
+  fromBook: 'Expense',
+  toBook: 'Expense',
+  fromWallet: 'City Bank',
+  toWallet: 'bKash',
 };
 
 const ROWS = [
@@ -31,7 +29,6 @@ const ROWS = [
     paymentMethodId: 'city-pm',
     walletId: null,
     date: new Date('2026-12-02T09:00:00Z'),
-    transfer: topUp,
   },
   {
     id: 'lunch',
@@ -39,7 +36,6 @@ const ROWS = [
     paymentMethodId: 'bkash-pm',
     walletId: 'bkash',
     date: new Date('2026-12-02T10:00:00Z'),
-    transfer: null,
   },
   {
     id: 'morning',
@@ -47,9 +43,28 @@ const ROWS = [
     paymentMethodId: 'bkash-pm',
     walletId: null,
     date: new Date('2026-12-02T04:00:00Z'),
-    transfer: null,
   },
 ];
+
+const NO_LABELS = Object.fromEntries(
+  [
+    'categoryId',
+    'methodId',
+    'loanId',
+    'repaymentId',
+    'dpsId',
+    'paidPremiumId',
+    'payoutPremiumId',
+    'feeTransferId',
+    'transferId',
+    'deletedFromBookName',
+    'deletedToBookName',
+    'deletedFromWalletName',
+    'deletedToWalletName',
+    'fromMethod',
+    'toMethod',
+  ].map((column) => [column, null]),
+);
 
 function setup(wallets: unknown[] = WALLETS) {
   const findMany = jest.fn().mockResolvedValue(ROWS);
@@ -62,10 +77,17 @@ function setup(wallets: unknown[] = WALLETS) {
     book: { findFirst: jest.fn().mockResolvedValue({ id: 'book' }) },
     bookWallet: { findMany: jest.fn().mockResolvedValue(wallets) },
     transaction: { findMany, groupBy },
-    $transaction: jest.fn((queries: Promise<unknown>[]) =>
-      Promise.all(queries),
+    $queryRaw: jest.fn((query: Prisma.Sql) =>
+      Promise.resolve(
+        query.sql.includes('ledger')
+          ? []
+          : ROWS.map(({ id }) => ({
+              ...NO_LABELS,
+              ...(id === 'top-up' ? TOP_UP_LABELS : {}),
+              id,
+            })),
+      ),
     ),
-    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const service = new TransactionService(
     prisma as unknown as PrismaService,
@@ -90,7 +112,7 @@ function setup(wallets: unknown[] = WALLETS) {
   const where = () =>
     (findMany.mock.calls[0] as [{ where: Prisma.TransactionWhereInput }])[0]
       .where;
-  return { list, where, groupBy };
+  return { list, where, findMany };
 }
 
 describe('GET /transactions with wallets and transfers', () => {
@@ -118,15 +140,25 @@ describe('GET /transactions with wallets and transfers', () => {
     expect(String(totalExpense)).toBe('80');
   });
 
+  it('never includes relations: each would add a wait on the database', async () => {
+    const { list, findMany } = setup();
+    await list();
+    expect(findMany).toHaveBeenCalledWith(
+      expect.not.objectContaining({ include: expect.anything() as unknown }),
+    );
+  });
+
   it('shows a same-book transfer once, as its outgoing leg', async () => {
     const { list, where } = setup();
     await list();
     expect(where().AND).toEqual([
       {
-        NOT: {
-          type: 'TRANSFER_IN',
-          transfer: { is: { fromBookId: 'book', toBookId: 'book' } },
-        },
+        OR: [
+          { type: { not: 'TRANSFER_IN' } },
+          // From a book that was deleted.
+          { transfer: { is: { fromBookId: null } } },
+          { transfer: { is: { fromBookId: { not: 'book' } } } },
+        ],
       },
     ]);
   });

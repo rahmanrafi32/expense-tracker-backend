@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Delete,
+  Query,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -15,6 +16,8 @@ import {
 } from '@nestjs/swagger';
 import { CurrentUserId } from '../common';
 import { BookService } from './book.service';
+import { BookSummariesService } from './book-summaries.service';
+import { BookSummariesQueryDto } from './dto/book-summaries-query.dto';
 import { CreateBookDto } from './dto/create-book.dto';
 import { UpdateBookDto } from './dto/update-book.dto';
 
@@ -22,7 +25,10 @@ import { UpdateBookDto } from './dto/update-book.dto';
 @ApiTags('Books')
 @ApiCookieAuth()
 export class BookController {
-  constructor(private readonly bookService: BookService) {}
+  constructor(
+    private readonly bookService: BookService,
+    private readonly bookSummaries: BookSummariesService,
+  ) {}
 
   @Post('create')
   @ApiOperation({ summary: 'Create a book' })
@@ -56,6 +62,23 @@ export class BookController {
   })
   findOne(@Param('id') id: string, @CurrentUserId() userId: string) {
     return this.bookService.findOwned(id, userId);
+  }
+
+  @Get(':id/summaries')
+  @ApiOperation({
+    summary: 'Get several of a book’s summaries in one request',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'The summaries asked for, each as its own endpoint returns it (`/recurring-expense/summary`, `/dps/summary`, `/emergency/summary`)',
+  })
+  summaries(
+    @Param('id') id: string,
+    @Query() query: BookSummariesQueryDto,
+    @CurrentUserId() userId: string,
+  ) {
+    return this.bookSummaries.find(userId, id, query.include);
   }
 
   @Patch(':id')
